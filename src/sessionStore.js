@@ -3,17 +3,18 @@ import { dirname } from 'node:path';
 
 /**
  * @typedef {Object} Session
- * @property {string} accessToken
- * @property {string} [refreshToken]
- * @property {number} [expiresAt]  epoch ms
+ * @property {string} authCookie   // opencode auth cookie 值
+ * @property {number} [expiresAt]  // epoch ms
  *
  * @typedef {Object} AccountRecord
  * @property {string} email
  * @property {string} password
  * @property {Session} [session]
+ * @property {string} [workspaceId]
  * @property {string} [status]
  * @property {string} [lastError]
  * @property {number} [lastFetchAt]
+ * @property {object} [dashboard]
  */
 
 export function loadSessions(filePath) {
