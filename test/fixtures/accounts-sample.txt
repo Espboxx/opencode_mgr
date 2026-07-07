@@ -1,0 +1,5 @@
+ID: alice@example.com
+Pass: p@ss:w0rd
+
+ID: bob@example.com
+Pass: mail4mmo@

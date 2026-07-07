@@ -1,0 +1,13 @@
+{
+  "name": "opencodego-mgr",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^30.0.0",
+    "puppeteer": "^23.0.0"
+  }
+}
