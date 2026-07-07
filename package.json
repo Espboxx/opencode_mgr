@@ -2,6 +2,7 @@
   "name": "opencodego-mgr",
   "version": "0.1.0",
   "type": "module",
+  "main": "src/main.js",
   "scripts": {
     "test": "node --test",
     "start": "electron ."

@@ -43,34 +43,53 @@ export function mapDashboard(raw) {
 export async function fetchDashboard(authCookie, workspaceId, { page } = {}) {
   if (!page) throw new Error('fetchDashboard 需注入 puppeteer page');
   const goUrl = `https://opencode.ai/workspace/${workspaceId}/go`;
-  await page.goto(goUrl, { waitUntil: 'networkidle2', timeout: 60000 });
-  await new Promise(r => setTimeout(r, 1500));
-  const values = await page.evaluate(() => {
-    const r = (window._$HY && window._$HY.r) || {};
-    const out = {};
-    for (const k of Object.keys(r)) out[k] = r[k];
-    return out;
-  });
-  const raw = parseResources(values);
+  await page.goto(goUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await waitForHydration(page, (vals) => vals.some((v) => v && typeof v === 'object' && 'rollingUsage' in v));
+  const values = collectResources(page);
+  const raw = parseResources(await values);
 
   const keysUrl = `https://opencode.ai/workspace/${workspaceId}/keys`;
-  await page.goto(keysUrl, { waitUntil: 'networkidle2', timeout: 60000 });
-  await new Promise(r => setTimeout(r, 1500));
-  const values2 = await page.evaluate(() => {
-    const r = (window._$HY && window._$HY.r) || {};
-    const out = {};
-    for (const k of Object.keys(r)) out[k] = r[k];
-    return out;
-  });
-  const raw2 = parseResources(values2);
+  await page.goto(keysUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await waitForHydration(page, (vals) => vals.some((v) => Array.isArray(v) && v.length && v[0] && 'keyDisplay' in v[0]), 8000);
+  const values2 = await collectResources(page);
+  const raw2 = parseResources(await values2);
   if (raw2.keys.length) raw.keys = raw2.keys;
 
   return mapDashboard(raw);
 }
 
+// 收集 _$HY.r 的所有 value（带超时保护）
+async function collectResources(page) {
+  return page.evaluate(() => {
+    const r = (window._$HY && window._$HY.r) || {};
+    const out = {};
+    for (const k of Object.keys(r)) out[k] = r[k];
+    return out;
+  });
+}
+
+// 轮询等待 hydration 产出满足 predicate 的资源；不依赖 networkidle2（避免长连接永不 idle 卡死）
+async function waitForHydration(page, predicate, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const vals = await page.evaluate(() => {
+      const r = (window._$HY && window._$HY.r) || {};
+      return Object.values(r).map((e) => (e && e.v !== undefined ? e.v : e));
+    }).catch(() => []);
+    if (predicate(vals)) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
 export async function getWorkspaceId(authCookie, { page } = {}) {
   if (!page) throw new Error('getWorkspaceId 需注入 puppeteer page');
-  await page.goto('https://opencode.ai/auth', { waitUntil: 'networkidle2', timeout: 60000 });
-  const m = page.url().match(/\/workspace\/([^/?#]+)/);
-  return m ? m[1] : null;
+  await page.goto('https://opencode.ai/auth', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  // /auth 302 跳 /workspace/<id>；等 URL 变化
+  const start = Date.now();
+  while (Date.now() - start < 10000) {
+    const m = page.url().match(/\/workspace\/([^/?#]+)/);
+    if (m) return m[1];
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
 }

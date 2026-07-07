@@ -2,28 +2,19 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import puppeteer from 'puppeteer';
+import { spawn } from 'node:child_process';
 import { parseAccounts } from './accountParser.js';
 import { loadSessions, saveSessions, isExpired } from './sessionStore.js';
 import { loginAccount } from './puppeteerLogin.js';
-import { fetchDashboard, getWorkspaceId } from './opencodeClient.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ACCOUNTS_FILE = join(__dirname, '..', '测试账号.txt');
 const SESSIONS_FILE = join(__dirname, '..', 'accounts.json');
+const FETCH_SCRIPT = join(__dirname, '..', 'scripts', 'fetch-one.mjs');
+// 用系统 node 跑子进程（Electron 内 process.execPath=electron.exe，ELECTRON_RUN_AS_NODE 模式下 puppeteer 第二次 launch 会 hang）
+const NODE_EXE = 'C:\\Program Files\\nodejs\\node.exe';
 
 let records = []; // AccountRecord[]
-let sharedBrowser = null; // 复用 puppeteer browser 抓数据（headless）
-
-async function getBrowser() {
-  if (!sharedBrowser || !sharedBrowser.connected) {
-    sharedBrowser = await puppeteer.launch({
-      headless: 'new',
-      args: ['--disable-blink-features=AutomationControlled'],
-    });
-  }
-  return sharedBrowser;
-}
 
 function loadAll() {
   const fileAccounts = parseAccounts(readFileSync(ACCOUNTS_FILE, 'utf8'));
@@ -45,28 +36,34 @@ function push(record) {
   win()?.webContents.send('update', record);
 }
 
-// 用 cookie 创建注入好的 page（复用 sharedBrowser）
-async function pageWithCookie(authCookie) {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
-  await page.setCookie({
-    name: 'auth',
-    value: authCookie,
-    domain: 'opencode.ai',
-    path: '/',
-    httpOnly: true,
-    secure: true,
-    sameSite: 'Lax',
+// 用独立 node 子进程抓数据（在 Electron 主进程内跑 puppeteer 会 hang）
+function fetchViaSubprocess(authCookie, workspaceId) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    const child = spawn(NODE_EXE, [FETCH_SCRIPT, authCookie, workspaceId || ''], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: true,
+      env: { PATH: process.env.PATH, USERPROFILE: process.env.USERPROFILE, LOCALAPPDATA: process.env.LOCALAPPDATA, TEMP: process.env.TEMP, TMP: process.env.TMP, SYSTEMROOT: process.env.SYSTEMROOT },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d.toString(); });
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (e) => done({ ok: false, error: '子进程启动失败: ' + e.message }));
+    child.on('close', () => {
+      const line = stdout.trim().split('\n').pop();
+      try { done(JSON.parse(line)); }
+      catch { done({ ok: false, error: (stderr || '').slice(0, 200) || line || '无输出' }); }
+    });
+    child.unref();
+    // 硬超时，防 child 不退出卡死
+    setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch {}
+      done({ ok: false, error: '抓数据超时(90s)' });
+    }, 90000);
   });
-  await page.setCookie({
-    name: 'oc_locale',
-    value: 'zh',
-    domain: 'opencode.ai',
-    path: '/',
-    secure: true,
-    sameSite: 'Lax',
-  });
-  return page;
 }
 
 async function ensureSession(record) {
@@ -77,13 +74,6 @@ async function ensureSession(record) {
       push({ ...record, status: '需手动验证', lastError: '请在弹出窗口完成 Google 验证' }),
   });
   record.session = { authCookie, expiresAt };
-  // 拿 workspaceId
-  const page = await pageWithCookie(authCookie);
-  try {
-    record.workspaceId = await getWorkspaceId(authCookie, { page });
-  } finally {
-    await page.close().catch(() => {});
-  }
   persist();
   return record.session;
 }
@@ -91,19 +81,14 @@ async function ensureSession(record) {
 async function doFetchOne(record) {
   if (!record.session) return;
   try {
-    const page = await pageWithCookie(record.session.authCookie);
-    let wid = record.workspaceId;
-    try {
-      if (!wid) wid = await getWorkspaceId(record.session.authCookie, { page });
-      record.workspaceId = wid;
-      const d = await fetchDashboard(record.session.authCookie, wid, { page });
-      record.dashboard = d;
-      record.lastFetchAt = Date.now();
-      record.status = '在线';
-      record.lastError = undefined;
-    } finally {
-      await page.close().catch(() => {});
-    }
+    const res = await fetchViaSubprocess(record.session.authCookie, record.workspaceId);
+    if (!res.ok) throw new Error(res.error || '未知错误');
+    if (res.workspaceId) record.workspaceId = res.workspaceId;
+    record.dashboard = res.dashboard;
+    record.lastFetchAt = Date.now();
+    record.status = '在线';
+    record.lastError = undefined;
+    persist();
   } catch (e) {
     record.status = '在线(数据失败)';
     record.lastError = e.message;
@@ -156,11 +141,12 @@ app.whenReady().then(() => {
     },
   });
   bw.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
-  // 启动即用已有 session 抓数据
-  for (const r of records) if (r.session && !isExpired(r.session)) doFetchOne(r);
+  // 启动即用已有 session 串行抓数据（并发 launch 会 race 卡住）
+  (async () => {
+    for (const r of records) if (r.session && !isExpired(r.session)) await doFetchOne(r);
+  })();
 });
 
-app.on('window-all-closed', async () => {
-  if (sharedBrowser) await sharedBrowser.close().catch(() => {});
+app.on('window-all-closed', () => {
   app.quit();
 });
