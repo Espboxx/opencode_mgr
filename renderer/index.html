@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>OpenCode Go 账号管理</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>OpenCode Go 账号管理</h1>
+    <div class="actions">
+      <button id="btn-login-all">全部登录</button>
+      <button id="btn-refresh-all">全部刷新</button>
+      <button id="btn-reload-file">重读账号文件</button>
+    </div>
+  </header>
+  <table>
+    <thead>
+      <tr>
+        <th>Email</th><th>状态</th><th>余额</th>
+        <th>5h限额</th><th>周限额</th><th>月限额</th><th>操作</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <section id="key-panel"></section>
+  <script src="app.js"></script>
+</body>
+</html>
