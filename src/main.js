@@ -165,18 +165,14 @@ async function addAccount() {
     push({ ...rec });
     persist();
   } catch (e) {
-    // 用户取消登录（关浏览器）→ 移除占位行，当没添加过；其他错误标失败留行
-    // 匹配：自定义"取消" + puppeteer 浏览器关闭类错（Target/Session/Browser closed）
-    if (/取消|cancel|target closed|session closed|browser.*closed|browser has been closed/i.test(e.message || '')) {
-      records = records.filter((r) => r !== rec);
-      persist();
-      pushAll();
-    } else {
-      rec.email = `(未知) ${Date.now()}`;
-      rec.status = '失败';
-      rec.lastError = e.message;
-      push({ ...rec });
-      persist();
+    // 添加失败/取消：移除占位行，当没添加过。
+    // 用 pushAll 全量替换（email 变更时单条 upsert 按 email 匹配会残留旧占位行）
+    records = records.filter((r) => r !== rec);
+    persist();
+    pushAll();
+    // 失败原因通过占位行移除前的状态短暂可见；真失败（非取消）可留个控制台日志备查
+    if (!/取消|cancel|target closed|session closed|browser.*closed|browser has been closed/i.test(e.message || '')) {
+      console.error('addAccount 失败:', e.message);
     }
   }
 }
