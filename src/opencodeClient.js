@@ -134,10 +134,11 @@ function extractLimits(html) {
     const sm = s.match(/status:"([^"]*)"/);
     const rm = s.match(/resetInSec:(\d+)/);
     const um = s.match(/usagePercent:(\d+)/);
+    // 输出 usedPercent 对齐 mapDashboard（puppeteer 路径）与 UI（fmtLimit 读 usedPercent）
     return {
       status: sm ? sm[1] : null,
       resetInSec: rm ? +rm[1] : null,
-      usagePercent: um ? +um[1] : null,
+      usedPercent: um ? +um[1] : null,
     };
   };
   return { fiveHour: parse(blockM[1]), week: parse(blockM[2]), month: parse(blockM[3]) };
