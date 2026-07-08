@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer';
+import { execSync } from 'node:child_process';
 
 const AUTHORIZE_BASE =
   'https://auth.opencode.ai/authorize?client_id=app&redirect_uri=https%3A%2F%2Fopencode.ai%2Fauth%2Fcallback&response_type=code&state=';
@@ -39,6 +40,7 @@ export async function loginAccount(account, opts = {}) {
     defaultViewport: null,
     args: ['--disable-blink-features=AutomationControlled'],
   });
+  const chromePid = browser.process()?.pid;
   const page = await browser.newPage();
   try {
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 60000 });
@@ -89,6 +91,10 @@ export async function loginAccount(account, opts = {}) {
     return result;
   } finally {
     await browser.close().catch(() => {});
+    // Windows 下 puppeteer browser.close 常留 zombie chrome，强杀进程树避免锁下次 launch
+    if (chromePid) {
+      try { execSync(`taskkill /PID ${chromePid} /T /F`, { stdio: 'ignore' }); } catch {}
+    }
   }
 }
 

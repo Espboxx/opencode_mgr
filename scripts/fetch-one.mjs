@@ -25,7 +25,13 @@ try {
   let wid = workspaceIdArg;
   if (!wid) wid = await getWorkspaceId(authCookie, { page });
   const d = await fetchDashboard(authCookie, wid, { page });
-  console.log(JSON.stringify({ ok: true, workspaceId: wid, dashboard: d }));
+  // 检测 session 失效：wid 为空，或 dashboard 关键字段全为 null（cookie 被服务端吊销但 timestamp 未过期）
+  const authDead = wid == null || (d.email === null && d.limits.fiveHour === null);
+  if (authDead) {
+    console.log(JSON.stringify({ ok: false, error: 'session expired or invalid' }));
+  } else {
+    console.log(JSON.stringify({ ok: true, workspaceId: wid, dashboard: d }));
+  }
 } catch (e) {
   console.log(JSON.stringify({ ok: false, error: e.message }));
 } finally {

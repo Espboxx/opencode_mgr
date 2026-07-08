@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, execSync } from 'node:child_process';
 import { parseAccounts } from './accountParser.js';
 import { loadSessions, saveSessions, isExpired } from './sessionStore.js';
 import { loginAccount } from './puppeteerLogin.js';
@@ -11,8 +11,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ACCOUNTS_FILE = join(__dirname, '..', '测试账号.txt');
 const SESSIONS_FILE = join(__dirname, '..', 'accounts.json');
 const FETCH_SCRIPT = join(__dirname, '..', 'scripts', 'fetch-one.mjs');
-// 用系统 node 跑子进程（Electron 内 process.execPath=electron.exe，ELECTRON_RUN_AS_NODE 模式下 puppeteer 第二次 launch 会 hang）
-const NODE_EXE = 'C:\\Program Files\\nodejs\\node.exe';
 
 let records = []; // AccountRecord[]
 
@@ -41,7 +39,8 @@ function fetchViaSubprocess(authCookie, workspaceId) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-    const child = spawn(NODE_EXE, [FETCH_SCRIPT, authCookie, workspaceId || ''], {
+    // spawn('node',...) 会在 PATH 中查找 node.exe（子进程 env 已传 PATH）
+    const child = spawn('node', [FETCH_SCRIPT, authCookie, workspaceId || ''], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       detached: true,
@@ -58,9 +57,9 @@ function fetchViaSubprocess(authCookie, workspaceId) {
       catch { done({ ok: false, error: (stderr || '').slice(0, 200) || line || '无输出' }); }
     });
     child.unref();
-    // 硬超时，防 child 不退出卡死
+    // 硬超时，防 child 不退出卡死；taskkill /T 权杀整棵进程树（含 Chrome 子进程）
     setTimeout(() => {
-      try { child.kill('SIGKILL'); } catch {}
+      try { execSync('taskkill /PID ' + child.pid + ' /T /F', { stdio: 'ignore' }); } catch {}
       done({ ok: false, error: '抓数据超时(90s)' });
     }, 90000);
   });
