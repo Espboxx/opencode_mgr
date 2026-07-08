@@ -72,6 +72,7 @@ function render() {
         <button data-act="login" data-email="${esc(r.email)}">重登</button>
         <button data-act="refresh" data-email="${esc(r.email)}">刷新</button>
         <button data-act="keys" data-email="${esc(r.email)}">Keys</button>
+        <button data-act="note" data-email="${esc(r.email)}">${r.note ? '备注●' : '备注'}</button>
         <button data-act="delete" data-email="${esc(r.email)}">删除</button>
       </td>`;
     tbody.appendChild(tr);
@@ -96,6 +97,17 @@ tbody.addEventListener('click', async (e) => {
   if (act === 'login') window.api.loginOne(email);
   else if (act === 'refresh') window.api.refreshOne(email);
   else if (act === 'keys') showKeys(email);
+  else if (act === 'note') {
+    // 浏览器原生 prompt：预填当前备注，空串则清除。Electron renderer 支持 window.prompt
+    const r = records.find(x => x.email === email);
+    const cur = (r && r.note) || '';
+    const v = window.prompt(`编辑备注 — ${email}`, cur);
+    if (v !== null) {
+      window.api.setNote(email, v);
+      // upsert 由 onUpdate 推送处理；此处乐观更新避免等回推
+      if (r) { r.note = v || undefined; render(); }
+    }
+  }
   else if (act === 'delete') {
     records = await window.api.deleteOne(email);
     render();

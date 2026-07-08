@@ -15,6 +15,7 @@ import { dirname } from 'node:path';
  * @property {string} [lastError]
  * @property {number} [lastFetchAt]
  * @property {object} [dashboard]
+ * @property {string} [note]          // 用户自定义备注（存 accounts.json）
  */
 
 export function loadSessions(filePath) {

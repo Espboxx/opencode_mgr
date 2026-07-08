@@ -187,6 +187,14 @@ ipcMain.handle('delete-one', async (_e, email) => {
   persist();
   return records.map((r) => ({ ...r, password: undefined }));
 });
+ipcMain.handle('set-note', (_e, email, note) => {
+  const r = records.find((x) => x.email === email);
+  if (r) {
+    r.note = note || undefined;
+    persist();
+    push({ ...r });
+  }
+});
 
 app.whenReady().then(() => {
   loadAll();
