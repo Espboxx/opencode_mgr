@@ -89,9 +89,11 @@ async function doFetchOne(record) {
     record.lastFetchAt = Date.now();
     record.status = '在线';
     record.lastError = undefined;
-    // 登错号保护：dashboard.email 与 record.email 不一致且 record 非占位 email → 更新
+    // 登错号保护：dashboard.email 与 record.email 不一致且 record 非占位 → 更新
+    // 仅跳过瞬时占位 (添加中)（addAccount 会自行覆盖）；(未知) 不跳过 —— 之前首抓失败
+    // 的账号在后续 refresh 时应被真实 email 自动纠正
     const realEmail = res.dashboard && res.dashboard.email;
-    if (realEmail && record.email !== realEmail && !/^\(未知|^\(添加中/.test(record.email || '')) {
+    if (realEmail && record.email !== realEmail && !/^\(添加中/.test(record.email || '')) {
       record.email = realEmail;
     }
     persist();
