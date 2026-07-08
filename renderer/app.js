@@ -57,15 +57,17 @@ function render() {
   for (const r of records) {
     const d = r.dashboard || {};
     const limits = d.limits || {};
+    // subscribed 来自 dashboard（fetch 后才有）；false=无 Go 订阅，undefined=未抓取
+    const noSub = d.subscribed === false;
     const tr = document.createElement('tr');
     tr.className = rowClass(r);
     tr.innerHTML = `
       <td>${esc(r.email)}</td>
-      <td title="${esc(r.lastError || '')}">${esc(r.status || '—')}</td>
+      <td title="${esc(r.lastError || '')}">${esc(r.status || '—')}${noSub ? ' <span class="muted">(未订阅)</span>' : ''}</td>
       <td>${fmtBalance(d.balance)}</td>
-      <td>${fmtLimit(limits.fiveHour)}</td>
-      <td>${fmtLimit(limits.week)}</td>
-      <td>${fmtLimit(limits.month)}</td>
+      <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.fiveHour)}</td>
+      <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.week)}</td>
+      <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.month)}</td>
       <td class="ops">
         <button data-act="login" data-email="${esc(r.email)}">重登</button>
         <button data-act="refresh" data-email="${esc(r.email)}">刷新</button>

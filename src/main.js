@@ -62,7 +62,7 @@ function fetchViaSubprocess(authCookie, workspaceId) {
     child.unref();
     // 硬超时，防 child 不退出卡死；taskkill /T 权杀整棵进程树（含 Chrome 子进程）
     setTimeout(() => {
-      try { execSync('taskkill /PID ' + child.pid + ' /T /F', { stdio: 'ignore' }); } catch {}
+      try { execSync('taskkill /PID ' + child.pid + ' /T /F', { stdio: 'ignore', windowsHide: true }); } catch {}
       done({ ok: false, error: '抓数据超时(90s)' });
     }, 90000);
   });

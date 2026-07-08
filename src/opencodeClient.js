@@ -3,7 +3,7 @@
  * @param {Record<string,{v:any}>} hydr
  */
 export function parseResources(hydr) {
-  const out = { email:null, workspaces:[], goLimits:null, balance:null, keys:[], session:null };
+  const out = { email:null, workspaces:[], goLimits:null, billing:null, keys:[], session:null };
   for (const key of Object.keys(hydr)) {
     const entry = hydr[key];
     const v = entry && entry.v !== undefined ? entry.v : entry;
@@ -15,7 +15,9 @@ export function parseResources(hydr) {
     }
     if (v && typeof v === 'object') {
       if ('rollingUsage' in v && 'weeklyUsage' in v) { out.goLimits = v; continue; }
-      if ('customerID' in v && 'balance' in v) { out.balance = v.balance; continue; }
+      // billing.get 对象：含 customerID + balance + subscription/lite 信号。
+      // lite!=null (空对象 {}) 表示有 Go 订阅；null 表示无订阅。
+      if ('customerID' in v && 'balance' in v && 'lite' in v) { out.billing = v; continue; }
       if ('isAdmin' in v && 'isBeta' in v) { out.session = v; continue; }
     }
   }
@@ -24,10 +26,13 @@ export function parseResources(hydr) {
 
 export function mapDashboard(raw) {
   const g = raw.goLimits;
+  const b = raw.billing;
   const lim = (u) => u ? { usedPercent: u.usagePercent ?? null, resetInSec: u.resetInSec ?? null, status: u.status ?? null } : null;
   return {
     email: raw.email ?? null,
-    balance: raw.balance ?? null,
+    balance: b ? b.balance ?? null : null,
+    // 权威订阅信号：billing.lite 为对象(可能空 {})表示有 Go 订阅；null 表示无订阅
+    subscribed: b ? b.lite != null : false,
     limits: {
       fiveHour: lim(g && g.rollingUsage),
       week: lim(g && g.weeklyUsage),

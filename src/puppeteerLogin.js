@@ -61,7 +61,7 @@ export async function loginAccount(opts = {}) {
     await browser.close().catch(() => {});
     // Windows 下 puppeteer browser.close 常留 zombie chrome，强杀进程树避免锁下次 launch
     if (chromePid) {
-      try { execSync(`taskkill /PID ${chromePid} /T /F`, { stdio: 'ignore' }); } catch {}
+      try { execSync(`taskkill /PID ${chromePid} /T /F`, { stdio: 'ignore', windowsHide: true }); } catch {}
     }
   }
 }
