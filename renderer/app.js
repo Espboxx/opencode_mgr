@@ -129,4 +129,6 @@ function showKeys(email) {
   records = await window.api.getAccounts();
   render();
   window.api.onUpdate(upsert);
+  // 删除/取消添加后整列表替换（单条 update 无法表达删除）
+  window.api.onUpdateAll((list) => { records = list; render(); });
 })();

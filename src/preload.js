@@ -13,4 +13,9 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('update', handler);
     return () => ipcRenderer.removeListener('update', handler);
   },
+  onUpdateAll: (cb) => {
+    const handler = (_e, list) => cb(list);
+    ipcRenderer.on('update-all', handler);
+    return () => ipcRenderer.removeListener('update-all', handler);
+  },
 });

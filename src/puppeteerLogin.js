@@ -75,6 +75,11 @@ async function waitForAuthCookie(page, onManualChallenge, timeoutMs) {
   const start = Date.now();
   let manualNotified = false;
   while (Date.now() - start < timeoutMs) {
+    // 用户关掉浏览器放弃登录 → 立即结束，避免空轮询卡满超时
+    const browser = page.browser();
+    if (page.isClosed() || !browser || !browser.isConnected()) {
+      throw new LoginError('用户取消登录（浏览器已关闭）');
+    }
     const cookies = await page.cookies().catch(() => []);
     const auth = cookies.find(
       (c) => c.name === 'auth' && /opencode\.ai/i.test(c.domain) && c.value

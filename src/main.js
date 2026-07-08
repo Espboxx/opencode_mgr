@@ -36,6 +36,10 @@ function win() {
 function push(record) {
   win()?.webContents.send('update', record);
 }
+// 推全列表（删除行后让 renderer 同步移除，单条 update 无法表达删除）
+function pushAll() {
+  win()?.webContents.send('update-all', records.map((r) => ({ ...r, password: undefined })));
+}
 
 // 用独立 node 子进程抓数据（隔离异常；纯 HTTP 取数，不跑 puppeteer）
 // 自动重试 1 次：网络抖动/瞬时失败重试常恢复；session 失效不重试
@@ -161,11 +165,18 @@ async function addAccount() {
     push({ ...rec });
     persist();
   } catch (e) {
-    rec.email = `(未知) ${Date.now()}`;
-    rec.status = '失败';
-    rec.lastError = e.message;
-    push({ ...rec });
-    persist();
+    // 用户取消登录（关浏览器）→ 移除占位行，当没添加过；其他错误标失败留行
+    if (/取消|cancel/i.test(e.message || '')) {
+      records = records.filter((r) => r !== rec);
+      persist();
+      pushAll();
+    } else {
+      rec.email = `(未知) ${Date.now()}`;
+      rec.status = '失败';
+      rec.lastError = e.message;
+      push({ ...rec });
+      persist();
+    }
   }
 }
 
