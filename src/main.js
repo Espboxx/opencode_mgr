@@ -37,12 +37,12 @@ function push(record) {
   win()?.webContents.send('update', record);
 }
 
-// 用独立 node 子进程抓数据（在 Electron 主进程内跑 puppeteer 会 hang）
-function fetchViaSubprocess(authCookie, workspaceId) {
+// 用独立 node 子进程抓数据（隔离异常；纯 HTTP 取数，不跑 puppeteer）
+// 自动重试 1 次：网络抖动/瞬时失败重试常恢复；session 失效不重试
+function fetchViaSubprocessRaw(authCookie, workspaceId) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-    // spawn('node',...) 会在 PATH 中查找 node.exe（子进程 env 已传 PATH）
     const child = spawn('node', [FETCH_SCRIPT, authCookie, workspaceId || ''], {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -60,12 +60,26 @@ function fetchViaSubprocess(authCookie, workspaceId) {
       catch { done({ ok: false, error: (stderr || '').slice(0, 200) || line || '无输出' }); }
     });
     child.unref();
-    // 硬超时，防 child 不退出卡死；taskkill /T 权杀整棵进程树（含 Chrome 子进程）
-    setTimeout(() => {
+    // 硬超时：纯 HTTP fetch ~1s，给 30s 余量；完成 clearTimeout 防残留 timer
+    const timer = setTimeout(() => {
       try { execSync('taskkill /PID ' + child.pid + ' /T /F', { stdio: 'ignore', windowsHide: true }); } catch {}
-      done({ ok: false, error: '抓数据超时(90s)' });
-    }, 90000);
+      done({ ok: false, error: '抓数据超时(30s)' });
+    }, 30000);
+    child.on('close', () => clearTimeout(timer));
   });
+}
+
+async function fetchViaSubprocess(authCookie, workspaceId) {
+  let res = await fetchViaSubprocessRaw(authCookie, workspaceId);
+  if (!res.ok) {
+    // 重试 1 次：session 失效不重试（重试也是失效），其余瞬时失败重试
+    const sessionDead = /session expired|invalid/i.test(res.error || '');
+    if (!sessionDead) {
+      res = await fetchViaSubprocessRaw(authCookie, workspaceId);
+      if (!res.ok) res.error = res.error + '（重试后仍失败）';
+    }
+  }
+  return res;
 }
 
 async function ensureSession(record) {
