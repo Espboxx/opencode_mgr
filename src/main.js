@@ -166,7 +166,8 @@ async function addAccount() {
     persist();
   } catch (e) {
     // 用户取消登录（关浏览器）→ 移除占位行，当没添加过；其他错误标失败留行
-    if (/取消|cancel/i.test(e.message || '')) {
+    // 匹配：自定义"取消" + puppeteer 浏览器关闭类错（Target/Session/Browser closed）
+    if (/取消|cancel|target closed|session closed|browser.*closed|browser has been closed/i.test(e.message || '')) {
       records = records.filter((r) => r !== rec);
       persist();
       pushAll();
