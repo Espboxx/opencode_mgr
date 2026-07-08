@@ -70,6 +70,7 @@ function render() {
         <button data-act="login" data-email="${esc(r.email)}">重登</button>
         <button data-act="refresh" data-email="${esc(r.email)}">刷新</button>
         <button data-act="keys" data-email="${esc(r.email)}">Keys</button>
+        <button data-act="delete" data-email="${esc(r.email)}">删除</button>
       </td>`;
     tbody.appendChild(tr);
   }
@@ -82,14 +83,10 @@ function upsert(rec) {
   render();
 }
 
-document.getElementById('btn-login-all').onclick = () => window.api.loginAll();
+document.getElementById('btn-add-account').onclick = () => window.api.addAccount();
 document.getElementById('btn-refresh-all').onclick = () => window.api.refreshAll();
-document.getElementById('btn-reload-file').onclick = async () => {
-  records = await window.api.getAccounts();
-  render();
-};
 
-tbody.addEventListener('click', (e) => {
+tbody.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   const email = b.dataset.email;
@@ -97,6 +94,10 @@ tbody.addEventListener('click', (e) => {
   if (act === 'login') window.api.loginOne(email);
   else if (act === 'refresh') window.api.refreshOne(email);
   else if (act === 'keys') showKeys(email);
+  else if (act === 'delete') {
+    records = await window.api.deleteOne(email);
+    render();
+  }
 });
 
 function showKeys(email) {
