@@ -21,18 +21,14 @@ function newState() {
 }
 
 /**
- * 登录单账号，返回 opencode auth cookie。
+ * 手动登录：开浏览器，由用户自己输入 Google 账号密码。
+ * 程序只负责：打开 authorize URL → (若停选择页点 Continue with Google) →
+ * 轮询 auth cookie + captcha 单次通知。
  *
- * 实测流程：authorize URL → OpenAuth 自动重定向 Google 登录页 →
- * 自动填 email/密码（若已登录则跳过）→ 触发 captcha 时调
- * onManualChallenge 让调用方弹窗，用户在浏览器窗口手动过 →
- * 轮询 page.cookies() 直到出现 opencode.ai 域的 auth cookie。
- *
- * @param {{email:string,password:string}} account
- * @param {{onManualChallenge?: (a:object, url:string)=>void, timeoutMs?: number}} [opts]
+ * @param {{onManualChallenge?: (url:string)=>void, timeoutMs?: number}} [opts]
  * @returns {Promise<{authCookie:string, expiresAt:number}>}
  */
-export async function loginAccount(account, opts = {}) {
+export async function loginAccount(opts = {}) {
   const timeoutMs = opts.timeoutMs || DEFAULT_TIMEOUT_MS;
   const url = AUTHORIZE_BASE + newState();
   const browser = await puppeteer.launch({
@@ -46,43 +42,15 @@ export async function loginAccount(account, opts = {}) {
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 60000 });
 
     // 若停在 OpenAuth 选择页（未自动跳 Google），点 "Continue with Google"
+    // 用户已登录 Google 时会自动跳过此页，保留自动点击避免卡在选择页
     const googleLink = await page
       .waitForSelector('a[href*="/google/authorize"]', { timeout: 5000 })
       .catch(() => null);
     if (googleLink) await googleLink.click().catch(() => {});
 
-    // 填 email（已登录场景下无此 input，跳过）
-    const emailInput = await page
-      .waitForSelector('input[type="email"]', { timeout: 20000 })
-      .catch(() => null);
-    if (emailInput) {
-      await emailInput.type(account.email, { delay: 80 });
-      await page
-        .click('#identifierNext, [role=button], button[type=submit]')
-        .catch(() => {});
-    }
-
-    // 填 password（已登录 / 仍停在 email 步骤时无此 input，跳过）
-    const pwInput = await page
-      .waitForSelector('input[type="password"]', {
-        visible: true,
-        timeout: 25000,
-      })
-      .catch(() => null);
-    if (pwInput) {
-      await pwInput.type(account.password, { delay: 80 });
-      await page
-        .click('#passwordNext, [role=button], button[type=submit]')
-        .catch(() => {});
-    }
-
-    // 等 opencode auth cookie 出现（期间检测 captcha 页并通知一次）
-    const result = await waitForAuthCookie(
-      page,
-      account,
-      opts.onManualChallenge,
-      timeoutMs
-    );
+    // 用户在浏览器手动输入账号密码。等 opencode auth cookie 出现
+    // （期间检测 captcha 页并通知一次）
+    const result = await waitForAuthCookie(page, opts.onManualChallenge, timeoutMs);
     if (!result) {
       throw new LoginError(
         '登录超时：未在限定时间内拿到 opencode auth cookie（可能需人工验证未完成）'
@@ -103,7 +71,7 @@ export async function loginAccount(account, opts = {}) {
  * 期间检测 captcha/挑战页（只回调一次 onManualChallenge）。
  * @returns {Promise<{authCookie:string, expiresAt:number}|null>}
  */
-async function waitForAuthCookie(page, account, onManualChallenge, timeoutMs) {
+async function waitForAuthCookie(page, onManualChallenge, timeoutMs) {
   const start = Date.now();
   let manualNotified = false;
   while (Date.now() - start < timeoutMs) {
@@ -131,7 +99,7 @@ async function waitForAuthCookie(page, account, onManualChallenge, timeoutMs) {
       if (isChallenge && onManualChallenge) {
         manualNotified = true;
         try {
-          onManualChallenge(account, page.url());
+          onManualChallenge(page.url());
         } catch {
           /* 调用方回调出错不影响主流程 */
         }
