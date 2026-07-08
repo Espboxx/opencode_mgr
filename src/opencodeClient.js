@@ -98,3 +98,101 @@ export async function getWorkspaceId(authCookie, { page } = {}) {
   }
   return null;
 }
+
+// ===== 纯 HTTP 路径（不依赖 puppeteer，单账号 ~400ms） =====
+// opencode.ai 数据在 SSR HTML 的 _$HY.r 字面量里，纯 GET + 提取即可，无需浏览器 hydrate。
+// 详见 memory opencode-ssr-data-extraction。
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
+
+function cookieHeader(authCookie) {
+  return `oc_locale=zh; auth=${authCookie}`;
+}
+
+// JS 字面量值 → JS 值（!0/!1/null/数字/字符串/$R[n] 引用）
+function litVal(s) {
+  s = s.trim();
+  if (s === '!0' || s === 'true') return true;
+  if (s === '!1' || s === 'false') return false;
+  if (s === 'null') return null;
+  if (/^-?\d+$/.test(s)) return +s;
+  if (s.startsWith('"') || s.startsWith("'")) return s.slice(1, -1);
+  if (s.startsWith('$R[')) return {}; // 引用对象，非 null 即视为有值（订阅判定用）
+  return s;
+}
+
+// 从 HTML 提取单个 usage 对象（rolling/weekly/monthly）
+// 结构：name:$R[n]={status:"ok",resetInSec:N,usagePercent:N} 或 name:null
+function extractUsage(html, name) {
+  const i = html.indexOf(name + ':');
+  if (i < 0) return null;
+  const rest = html.slice(i + name.length + 1);
+  if (rest.startsWith('null')) return null;
+  const j = rest.indexOf('{');
+  if (j < 0) return null;
+  const k = rest.indexOf('}', j);
+  if (k < 0) return null;
+  const obj = rest.slice(j, k + 1);
+  const sm = obj.match(/status:"([^"]*)"/);
+  const rm = obj.match(/resetInSec:(\d+)/);
+  const um = obj.match(/usagePercent:(\d+)/);
+  return {
+    status: sm ? sm[1] : null,
+    resetInSec: rm ? +rm[1] : null,
+    usagePercent: um ? +um[1] : null,
+  };
+}
+
+function extractDashboardRaw(goHtml, keysHtml) {
+  const emailM = goHtml.match(/\$R\[\d+\]\([^,]+,"([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})"/i);
+  const balanceM = goHtml.match(/balance:(\d+)/);
+  // lite: 后跟 $R[n]={}（订阅）或 null（无订阅）
+  const liteM = goHtml.match(/lite:([^,]*),/);
+  const lite = liteM ? litVal(liteM[1]) : null;
+  const keys = [];
+  // key 对象：id:"key_..."...name:"..."...key:"sk-..."...keyDisplay:"sk-..."
+  const keyRe = /id:"(key_[^"]+)"[^}]*?name:"([^"]*)"[^}]*?key:"(sk-[^"]+)"[^}]*?keyDisplay:"(sk-[^"]+?)"/g;
+  let km;
+  while ((km = keyRe.exec(keysHtml)) !== null) {
+    keys.push({ id: km[1], name: km[2], key: km[3], keyDisplay: km[4], timeUsed: null, email: emailM?.[1] ?? null });
+  }
+  return {
+    email: emailM?.[1] ?? null,
+    balance: balanceM ? +balanceM[1] : null,
+    subscribed: lite != null,
+    limits: {
+      fiveHour: extractUsage(goHtml, 'rollingUsage'),
+      week: extractUsage(goHtml, 'weeklyUsage'),
+      month: extractUsage(goHtml, 'monthlyUsage'),
+    },
+    keys,
+  };
+}
+
+/**
+ * 纯 HTTP 取 dashboard（/go + /keys 并行 GET，提取 SSR 字面量）。
+ * 不依赖 puppeteer。返回 mapDashboard 兼容的 DashboardData。
+ */
+export async function fetchDashboardHttp(authCookie, workspaceId) {
+  if (!workspaceId) throw new Error('fetchDashboardHttp 需 workspaceId');
+  const hdr = { cookie: cookieHeader(authCookie), 'user-agent': UA, accept: 'text/html' };
+  const [goR, keysR] = await Promise.all([
+    fetch(`https://opencode.ai/workspace/${workspaceId}/go`, { headers: hdr }),
+    fetch(`https://opencode.ai/workspace/${workspaceId}/keys`, { headers: hdr }),
+  ]);
+  if (!goR.ok) throw new Error(`HTTP ${goR.status} on /go`);
+  const [goHtml, keysHtml] = await Promise.all([goR.text(), keysR.ok ? keysR.text() : Promise.resolve('')]);
+  return extractDashboardRaw(goHtml, keysHtml);
+}
+
+/**
+ * 纯 HTTP 取 workspaceId（/auth 302 → /workspace/<id>，fetch follow redirect）。
+ */
+export async function getWorkspaceIdHttp(authCookie) {
+  const r = await fetch('https://opencode.ai/auth', {
+    headers: { cookie: cookieHeader(authCookie), 'user-agent': UA },
+    redirect: 'follow',
+  });
+  const m = r.url.match(/\/workspace\/([^/?#]+)/);
+  return m ? m[1] : null;
+}
