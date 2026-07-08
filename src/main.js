@@ -1,31 +1,34 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFileSync } from 'node:fs';
 import { spawn, execSync } from 'node:child_process';
-import { parseAccounts } from './accountParser.js';
 import { loadSessions, saveSessions, isExpired } from './sessionStore.js';
 import { loginAccount } from './puppeteerLogin.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const ACCOUNTS_FILE = join(__dirname, '..', '测试账号.txt');
 const SESSIONS_FILE = join(__dirname, '..', 'accounts.json');
 const FETCH_SCRIPT = join(__dirname, '..', 'scripts', 'fetch-one.mjs');
 
 let records = []; // AccountRecord[]
 
 function loadAll() {
-  const fileAccounts = parseAccounts(readFileSync(ACCOUNTS_FILE, 'utf8'));
-  const saved = loadSessions(SESSIONS_FILE);
-  const byEmail = new Map(saved.map((r) => [r.email, r]));
-  records = fileAccounts.map((a) => {
-    const s = byEmail.get(a.email);
-    return s ? { ...s, password: a.password } : { ...a, status: '未登录' };
-  });
+  records = loadSessions(SESSIONS_FILE);
 }
 
 function persist() {
   saveSessions(SESSIONS_FILE, records);
+}
+
+let isRefreshing = false;
+
+async function refreshAll() {
+  if (isRefreshing) return; // 防定时器与按钮/上轮叠加
+  isRefreshing = true;
+  try {
+    for (const r of records) if (r.session) await doFetchOne(r);
+  } finally {
+    isRefreshing = false;
+  }
 }
 function win() {
   return BrowserWindow.getAllWindows()[0];
@@ -67,9 +70,8 @@ function fetchViaSubprocess(authCookie, workspaceId) {
 
 async function ensureSession(record) {
   if (record.session && !isExpired(record.session)) return record.session;
-  // 需登录
-  const { authCookie, expiresAt } = await loginAccount(record, {
-    onManualChallenge: (a) =>
+  const { authCookie, expiresAt } = await loginAccount({
+    onManualChallenge: (url) =>
       push({ ...record, status: '需手动验证', lastError: '请在弹出窗口完成 Google 验证' }),
   });
   record.session = { authCookie, expiresAt };
@@ -87,6 +89,11 @@ async function doFetchOne(record) {
     record.lastFetchAt = Date.now();
     record.status = '在线';
     record.lastError = undefined;
+    // 登错号保护：dashboard.email 与 record.email 不一致且 record 非占位 email → 更新
+    const realEmail = res.dashboard && res.dashboard.email;
+    if (realEmail && record.email !== realEmail && !/^\(未知|^\(添加中/.test(record.email || '')) {
+      record.email = realEmail;
+    }
     persist();
   } catch (e) {
     record.status = '在线(数据失败)';
@@ -110,22 +117,59 @@ async function doLoginOne(record) {
   }
 }
 
+async function addAccount() {
+  // 占位行立刻 push，避免用户以为没反应
+  const placeholder = `(添加中) ${Date.now()}`;
+  const rec = { email: placeholder, status: '登录中' };
+  records.push(rec);
+  push({ ...rec });
+  try {
+    const { authCookie, expiresAt } = await loginAccount({
+      onManualChallenge: (url) =>
+        push({ ...rec, status: '需手动验证', lastError: '请在弹出窗口完成 Google 验证' }),
+    });
+    rec.session = { authCookie, expiresAt };
+    rec.status = '在线';
+    push({ ...rec });
+    // fetch 拿真实 email + dashboard
+    // doFetchOne 内部吞错（设 在线(数据失败) 不 throw），故此处据 dashboard 有无判定
+    await doFetchOne(rec);
+    const realEmail = rec.dashboard && rec.dashboard.email;
+    if (realEmail) {
+      // doFetchOne 的登错号保护因占位 email 命中 ^\(添加中 跳过更新，此处手动覆盖
+      rec.email = realEmail;
+    } else {
+      // fetch 失败无真实 email，占位改 (未知) 避免卡在 (添加中)
+      rec.email = `(未知) ${Date.now()}`;
+    }
+    push({ ...rec });
+    persist();
+  } catch (e) {
+    rec.email = `(未知) ${Date.now()}`;
+    rec.status = '失败';
+    rec.lastError = e.message;
+    push({ ...rec });
+    persist();
+  }
+}
+
 ipcMain.handle('get-accounts', () =>
   records.map((r) => ({ ...r, password: undefined }))
 );
-ipcMain.handle('login-all', async () => {
-  for (const r of records) if (r.status !== '在线') await doLoginOne(r);
-});
 ipcMain.handle('login-one', async (_e, email) => {
   const r = records.find((x) => x.email === email);
   if (r) await doLoginOne(r);
 });
-ipcMain.handle('refresh-all', async () => {
-  for (const r of records) if (r.session) await doFetchOne(r);
-});
+ipcMain.handle('refresh-all', async () => { await refreshAll(); });
 ipcMain.handle('refresh-one', async (_e, email) => {
   const r = records.find((x) => x.email === email);
   if (r) await doFetchOne(r);
+});
+ipcMain.handle('add-account', async () => { await addAccount(); });
+ipcMain.handle('delete-one', async (_e, email) => {
+  records = records.filter((r) => r.email !== email);
+  persist();
+  return records.map((r) => ({ ...r, password: undefined }));
 });
 
 app.whenReady().then(() => {
@@ -144,6 +188,8 @@ app.whenReady().then(() => {
   (async () => {
     for (const r of records) if (r.session && !isExpired(r.session)) await doFetchOne(r);
   })();
+  // 每 5 分钟自动刷新所有在线账号额度
+  setInterval(() => { refreshAll(); }, 5 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => {
