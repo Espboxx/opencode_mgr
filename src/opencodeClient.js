@@ -121,26 +121,26 @@ function litVal(s) {
   return s;
 }
 
-// 从 HTML 提取单个 usage 对象（rolling/weekly/monthly）
-// 结构：name:$R[n]={status:"ok",resetInSec:N,usagePercent:N} 或 name:null
-function extractUsage(html, name) {
-  const i = html.indexOf(name + ':');
-  if (i < 0) return null;
-  const rest = html.slice(i + name.length + 1);
-  if (rest.startsWith('null')) return null;
-  const j = rest.indexOf('{');
-  if (j < 0) return null;
-  const k = rest.indexOf('}', j);
-  if (k < 0) return null;
-  const obj = rest.slice(j, k + 1);
-  const sm = obj.match(/status:"([^"]*)"/);
-  const rm = obj.match(/resetInSec:(\d+)/);
-  const um = obj.match(/usagePercent:(\d+)/);
-  return {
-    status: sm ? sm[1] : null,
-    resetInSec: rm ? +rm[1] : null,
-    usagePercent: um ? +um[1] : null,
+// 从 goLimits 块提取三个 usage 对象。
+// goLimits 对象 = rollingUsage:...,weeklyUsage:...,monthlyUsage:... 三连块。
+// 必须限定在此块内提取，否则 monthlyUsage: 会撞到 billing 对象的 monthlyUsage:null。
+function extractLimits(html) {
+  // rollingUsage: 后跟 $R[n]={...} 或 null；抓到 monthlyUsage 对象的 } 结束
+  // 整块正则：rollingUsage: 到 monthlyUsage 的 } （最短匹配，不含 billing）
+  const blockM = html.match(/rollingUsage:(?:\$R\[\d+\]=)?(\{[^}]*\}|null),weeklyUsage:(?:\$R\[\d+\]=)?(\{[^}]*\}|null),monthlyUsage:(?:\$R\[\d+\]=)?(\{[^}]*\}|null)/);
+  if (!blockM) return { fiveHour: null, week: null, month: null };
+  const parse = (s) => {
+    if (!s || s === 'null') return null;
+    const sm = s.match(/status:"([^"]*)"/);
+    const rm = s.match(/resetInSec:(\d+)/);
+    const um = s.match(/usagePercent:(\d+)/);
+    return {
+      status: sm ? sm[1] : null,
+      resetInSec: rm ? +rm[1] : null,
+      usagePercent: um ? +um[1] : null,
+    };
   };
+  return { fiveHour: parse(blockM[1]), week: parse(blockM[2]), month: parse(blockM[3]) };
 }
 
 function extractDashboardRaw(goHtml, keysHtml) {
@@ -160,11 +160,7 @@ function extractDashboardRaw(goHtml, keysHtml) {
     email: emailM?.[1] ?? null,
     balance: balanceM ? +balanceM[1] : null,
     subscribed: lite != null,
-    limits: {
-      fiveHour: extractUsage(goHtml, 'rollingUsage'),
-      week: extractUsage(goHtml, 'weeklyUsage'),
-      month: extractUsage(goHtml, 'monthlyUsage'),
-    },
+    limits: extractLimits(goHtml),
     keys,
   };
 }
