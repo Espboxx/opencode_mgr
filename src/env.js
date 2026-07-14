@@ -3490,7 +3490,12 @@ function sealIframeChildRealm(parentWin, cw) {
     }
   }
   try {
-    if (typeof parentWin.chrome === "object") cw.chrome = parentWin.chrome;
+    if (typeof parentWin.chrome === "object") {
+      const childChrome = typeof cw.Object === "function" ? new cw.Object() : {};
+      childChrome.loadTimes = parentWin.chrome.loadTimes;
+      childChrome.csi = parentWin.chrome.csi;
+      cw.chrome = childChrome;
+    }
   } catch {
     /* ignore */
   }

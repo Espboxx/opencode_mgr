@@ -132,5 +132,11 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
   assert.equal(child.frameElement, iframe);
   assert.equal(child.length, 0);
+  assert.notEqual(child.chrome, window.chrome);
+  assert.deepEqual(Object.getOwnPropertyNames(child.chrome).sort(), [
+    'csi',
+    'loadTimes',
+  ]);
+  assert.equal(Object.isExtensible(child.chrome), true);
   window.close();
 });
