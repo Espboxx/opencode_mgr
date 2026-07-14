@@ -668,7 +668,9 @@ function installChromePerformanceTimeline(win, origin) {
   };
   // Live chrome-devtools PerformanceNavigationTiming on accounts identifier
   // (ms relative to timeOrigin). Cold path_c uses type "navigate".
-  const navStart = origin;
+  // Blink exposes a fractional timeOrigin but keeps timing.navigationStart
+  // on the wall-clock millisecond boundary.
+  const navStart = Math.floor(origin);
   const fetchStartRel = 1.3;
   const connectStartRel = 2.1;
   const connectEndRel = 1702.6;
@@ -2613,7 +2615,9 @@ export function applyChromeFingerprint(win, opts = {}) {
     // the real branch fix (forceDate: r52 next≈27 hasAAAA). Keep performance.now
     // on an independent host clock so counters match Blink (Date high, perf ~0).
     try {
-      const origin = Date.now();
+      // Chrome's monotonic origin is quantized to 100us and commonly lands
+      // one 0.1ms tick after the wall-clock millisecond on this host.
+      const origin = Date.now() + 0.3;
       // Capture hrtime baseline once; do NOT call Date.now on every now() tick.
       const t0hr =
         typeof process.hrtime?.bigint === "function"
