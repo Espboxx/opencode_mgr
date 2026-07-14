@@ -234,8 +234,11 @@ export function buildMi613eParams({
   checkConnection = '',
   locale = 'CN',
   deviceProof,
+  templateName = 'legacy',
 } = {}) {
-  const inner = loadInnerFixture('mi613e_inner.json');
+  const inner = loadInnerFixture(
+    templateName === 'current' ? 'mi613e_inner_current.json' : 'mi613e_inner.json'
+  );
   const fixtureUuids = collectUuids(inner);
   // clone
   const p = JSON.parse(JSON.stringify(inner));
@@ -668,6 +671,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         email: account.email,
         bgToken: mint1Token,
         wiz,
+        templateName: 'current',
       });
       const miUrl = batchUrl({
         rpcids: RPC.email,
