@@ -3475,6 +3475,15 @@ function sealIframeChildRealm(parentWin, cw) {
       } catch {
         /* ignore */
       }
+      try {
+        const parentOrigin = new URL(parentWin.location.href).origin + "/";
+        Object.defineProperty(cw.document, "referrer", {
+          configurable: true,
+          get: () => parentOrigin,
+        });
+      } catch {
+        /* ignore */
+      }
     }
   } catch {
     /* ignore */

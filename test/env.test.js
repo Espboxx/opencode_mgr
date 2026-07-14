@@ -130,6 +130,7 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
 
   const child = iframe.contentWindow;
   assert.equal(child.location.href, 'https://accounts.google.com/_/bscframe');
+  assert.equal(child.document.referrer, 'https://accounts.google.com/');
   assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
   assert.equal(child.frameElement, iframe);
   assert.equal(child.length, 0);
