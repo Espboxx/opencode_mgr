@@ -190,6 +190,9 @@ export function patchSessionFields(node, wiz, { email, password, bgToken, TL, vi
       if (k === 'redirect_uri' && wiz.redirect_uri)
         node[1] = Array.isArray(node[1]) ? [wiz.redirect_uri] : wiz.redirect_uri;
       if (k === 'TL' && TL) node[1] = TL;
+      // The value under an explicit nonce/state pair is already patched above.
+      // Do not recurse into its UUID and reinterpret nonce as the OAuth state.
+      if (k === 'nonce' || k === 'state') return node;
     }
     for (let i = 0; i < node.length; i++) {
       const v = node[i];
