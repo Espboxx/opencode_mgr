@@ -4,3 +4,4 @@ accounts.json
 .superpowers/sdd/
 research/*
 !research/chromeMint.js
+.worktrees/
