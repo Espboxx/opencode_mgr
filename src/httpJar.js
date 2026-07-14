@@ -182,12 +182,7 @@ export function classifyFetchSite(url, referer) {
   return 'cross-site';
 }
 
-/**
- * @param {CookieJar} jar
- * @param {string} url
- * @param {object} [opts]
- */
-export async function jarFetch(jar, url, opts = {}) {
+export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
   const method = opts.method || 'GET';
   const isNav = opts.navigate !== false && method === 'GET' && !opts.contentType;
   const isAccountsGoogle = new URL(url).hostname === 'accounts.google.com';
@@ -196,9 +191,15 @@ export async function jarFetch(jar, url, opts = {}) {
     accept:
       opts.accept ||
       'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-    'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+    // Natural Chrome identifier/account pages do not send Accept-Language on
+    // this host. Keep the old default for non-Google application hops, while
+    // allowing callers to opt in explicitly when a target requires it.
+    ...(opts.acceptLanguage
+      ? { 'accept-language': opts.acceptLanguage }
+      : !isAccountsGoogle
+        ? { 'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7' }
+        : {}),
     ...(isAccountsGoogle ? SEC_CH_HEADERS : {}),
-    // Chrome navigation hints — consent/SetSID 401 without these on some hops
     ...(isNav
       ? {
           'upgrade-insecure-requests': '1',
@@ -210,11 +211,21 @@ export async function jarFetch(jar, url, opts = {}) {
       : {}),
     ...(opts.headers || {}),
   };
-  const ck = jar.header(url);
-  if (ck) headers.cookie = ck;
+  if (cookie) headers.cookie = cookie;
   if (opts.referer) headers.referer = opts.referer;
   if (opts.origin) headers.origin = opts.origin;
   if (opts.contentType) headers['content-type'] = opts.contentType;
+  return headers;
+}
+
+/**
+ * @param {CookieJar} jar
+ * @param {string} url
+ * @param {object} [opts]
+ */
+export async function jarFetch(jar, url, opts = {}) {
+  const method = opts.method || 'GET';
+  const headers = buildJarFetchHeaders(url, opts, jar.header(url));
 
   const retries = opts.retries ?? 3;
   let lastErr;

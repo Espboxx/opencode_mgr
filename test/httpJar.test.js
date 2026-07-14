@@ -1,0 +1,21 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildJarFetchHeaders } from '../src/httpJar.js';
+
+test('Google navigation headers match the observed Chrome request shape', () => {
+  const headers = buildJarFetchHeaders(
+    'https://accounts.google.com/v3/signin/identifier',
+    { referer: 'https://accounts.google.com/' },
+    'GAPS=abc'
+  );
+  assert.equal(headers['accept-language'], undefined);
+  assert.equal(headers.cookie, 'GAPS=abc');
+  assert.equal(headers['upgrade-insecure-requests'], '1');
+  assert.equal(headers['sec-fetch-dest'], 'document');
+  assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
+});
+
+test('non-Google navigation keeps the application language default', () => {
+  const headers = buildJarFetchHeaders('https://auth.opencode.ai/authorize', {});
+  assert.equal(headers['accept-language'], 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7');
+});
