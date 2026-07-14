@@ -85,7 +85,7 @@ export function assertMiAcceptsToken(miResponseText) {
 /**
  * Mint a BotGuard bang token inside jsdom + env.js (only JS host on zero path).
  * @param {{ email: string, html: string, pageUrl: string, cookie?: string }} pack
- * @returns {Promise<{ token: string, engine: 'jsdom', bang: boolean, meta?: object }>}
+ * @returns {Promise<{ token: string, tokenCandidates: string[], engine: 'jsdom', bang: boolean, meta?: object }>}
  */
 export async function mintAcceptedBgToken({
   email,
@@ -124,6 +124,9 @@ export async function mintAcceptedBgToken({
   }
   return {
     token: mint.token,
+    tokenCandidates: Array.isArray(mint.tokenCandidates)
+      ? mint.tokenCandidates
+      : [mint.token],
     engine: 'jsdom',
     bang: true,
     meta:

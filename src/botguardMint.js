@@ -488,7 +488,7 @@ function emitChromeLayoutSurfaces(win, opts = {}) {
  * - Match natural a() signature: (prog, cb, true, undefined, h, [[],[]], "", false, fns)
  *
  * @param {{ interpreter: string, program: string, globalName?: string, pageUrl?: string, email?: string }} pack
- * @returns {Promise<{ token: string|null, attempts: object[], bang: boolean }>}
+ * @returns {Promise<{ token: string|null, tokenCandidates: string[], attempts: object[], bang: boolean }>}
  */
 /**
  * Pull external AccountsSignInUi script URL from identifier HTML (same one Chrome loads).
@@ -759,6 +759,7 @@ export async function mintBotguardToken(pack) {
     } catch (e) {
       return {
         token: null,
+        tokenCandidates: [],
         bang: false,
         attempts: [{ err: 'interpreter eval: ' + e.message, loadVia }],
       };
@@ -769,6 +770,7 @@ export async function mintBotguardToken(pack) {
   if (!bg || typeof bg.a !== 'function') {
     return {
       token: null,
+      tokenCandidates: [],
       bang: false,
       attempts: [{ err: 'botguard.a missing after eval', loadVia }],
     };
@@ -939,6 +941,15 @@ export async function mintBotguardToken(pack) {
   }
 
   const attempts = [];
+  const tokenCandidates = [];
+  const seenTokenCandidates = new Set();
+  const rememberToken = (res) => {
+    if (!res?.bang || typeof res.full !== 'string' || seenTokenCandidates.has(res.full)) {
+      return;
+    }
+    seenTokenCandidates.add(res.full);
+    tokenCandidates.push(res.full);
+  };
 
   /**
    * BotGuard collects signals over time. Warm-up then snap.
@@ -1124,9 +1135,11 @@ export async function mintBotguardToken(pack) {
           }
           return dist + shortPenalty + viaBias + aaaaBonus + r52Score;
         };
+        const collectAll = process.env.OPENCODE_MINT_ALL_CANDIDATES === '1';
         const consider = (tok, via) => {
           const res = tokenResult(label + '/' + via, via, tok);
           if (res.bang) {
+            rememberToken(res);
             if (!bestBang || scoreBang(res) < scoreBang(bestBang)) bestBang = res;
             const r = res.r52;
             // Chrome-like band (path_c TL)
@@ -1154,7 +1167,7 @@ export async function mintBotguardToken(pack) {
               r.prev != null &&
               r.prev >= 40 &&
               r.prev <= 70;
-            if (
+            if (!collectAll &&
               via === 'async' &&
               res.len >= 1500 &&
               res.len <= 2800 &&
@@ -1163,7 +1176,7 @@ export async function mintBotguardToken(pack) {
               finish(res);
             }
             // Also accept natural-band long tokens
-            if (via === 'async' && res.len >= 2400 && res.len <= 5500) {
+            if (!collectAll && via === 'async' && res.len >= 2400 && res.len <= 5500) {
               finish(res);
             }
           } else {
@@ -1220,7 +1233,7 @@ export async function mintBotguardToken(pack) {
             if (typeof asyncSnapFn === 'function') {
               asyncSnapFn((tok) => {
                 consider(tok, via);
-                if (!settled && bestBang) {
+                if (!collectAll && !settled && bestBang) {
                   const r = bestBang.r52;
                   if (
                     r &&
@@ -1330,7 +1343,14 @@ export async function mintBotguardToken(pack) {
     const r = await attemptA(prog, label);
     attempts.push(r);
     if (r.bang && r.full) {
-      return { token: r.full, bang: true, attempts, loadVia };
+      rememberToken(r);
+      return {
+        token: r.full,
+        tokenCandidates: [r.full, ...tokenCandidates.filter((t) => t !== r.full)],
+        bang: true,
+        attempts,
+        loadVia,
+      };
     }
   }
 
@@ -1376,11 +1396,20 @@ export async function mintBotguardToken(pack) {
       }
     });
     attempts.push(r);
-    if (r.bang && r.full) return { token: r.full, bang: true, attempts };
+    if (r.bang && r.full) {
+      rememberToken(r);
+      return {
+        token: r.full,
+        tokenCandidates: [r.full, ...tokenCandidates.filter((t) => t !== r.full)],
+        bang: true,
+        attempts,
+      };
+    }
   }
 
   return {
     token: null,
+    tokenCandidates,
     bang: false,
     attempts,
     diagnostic: attempts.map((a) => ({
