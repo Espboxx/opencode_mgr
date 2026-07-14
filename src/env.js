@@ -7254,6 +7254,19 @@ export function spoofNativeToString(win) {
             /* ignore */
           }
         }
+        // NavigatorUAData exposes its low-entropy values as native-looking
+        // prototype getters, not as ordinary object fields.
+        try {
+          const uaData = win.navigator.userAgentData;
+          const uaProto = uaData && Object.getPrototypeOf(uaData);
+          for (const key of ["brands", "mobile", "platform"]) {
+            const d = uaProto && Object.getOwnPropertyDescriptor(uaProto, key);
+            if (d?.get) mark(d.get, "get " + key);
+          }
+          if (uaProto?.constructor) mark(uaProto.constructor, "NavigatorUAData");
+        } catch {
+          /* ignore */
+        }
         // Screen.prototype getters (Chrome layout)
         const ScrProto =
           (win.Screen && win.Screen.prototype) ||

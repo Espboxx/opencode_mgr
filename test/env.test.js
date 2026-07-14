@@ -47,6 +47,12 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.equal(Object.prototype.toString.call(window.navigator.userAgentData), '[object NavigatorUAData]');
   assert.deepEqual(Object.keys(window.navigator.userAgentData), []);
   assert.equal(typeof Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.navigator.userAgentData), 'brands')?.get, 'function');
+  assert.match(
+    Function.prototype.toString.call(
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.navigator.userAgentData), 'brands').get
+    ),
+    /function get brands\(\) \{ \[native code\] \}/
+  );
   assert.ok(Array.isArray(window.navigator.userAgentData.brands));
   assert.equal(typeof window.navigator.userAgentData.getHighEntropyValues, 'function');
   const hdr = buildGoogleXhrHeaders({ dsh: 'S1:2', cookie: 'a=1' });
