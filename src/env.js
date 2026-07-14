@@ -364,9 +364,8 @@ export const PERFORMANCE_MEMORY = {
  *
  * chrome-devtools + jsdom_perf_nav_probe (mint reverse):
  * BG calls getEntriesByType('navigation') exactly once during cold mint.
- * Prior stub used duration=1100 / transferSize=45k. A fresh Chrome capture at
- * the browserinfo breakpoint is a cold identifier navigation of ~0.93s with
- * transferSize≈177k / decodedBodySize≈1.25MB (h2); keep the timing shape too.
+ * Prior stub used duration=1100 / transferSize=45k — live identifier page is
+ * ~18s / transferSize≈177k / decodedBodySize≈1.25MB (h2). Align to that shape.
  *
  * @param {object} win
  * @param {number} origin wall-clock timeOrigin (ms)
@@ -377,21 +376,21 @@ function installChromePerformanceTimeline(win, origin) {
   // Live chrome-devtools PerformanceNavigationTiming on accounts identifier
   // (ms relative to timeOrigin). Cold path_c uses type "navigate".
   const navStart = origin;
-  const fetchStartRel = 0.6;
-  const connectStartRel = 0.6;
-  const connectEndRel = 0.6;
-  const requestStartRel = 4.6;
-  const responseStartRel = 168.9;
-  const responseEndRel = 431.4;
-  const unloadEventRel = 0;
-  const domInteractiveRel = 440.3;
-  const domContentLoadedRel = 455.5;
-  const domCompleteRel = 930.0;
-  const loadEventStartRel = 930.8;
-  const loadEventEndRel = 930.8;
-  const transferSize = 177361;
-  const encodedBodySize = 177061;
-  const decodedBodySize = 1253255;
+  const fetchStartRel = 1.3;
+  const connectStartRel = 2.1;
+  const connectEndRel = 1702.6;
+  const requestStartRel = 1702.7;
+  const responseStartRel = 2055.7;
+  const responseEndRel = 3228.3;
+  const unloadEventRel = 2074.8;
+  const domInteractiveRel = 3234.1;
+  const domContentLoadedRel = 13204.4;
+  const domCompleteRel = 18406.9;
+  const loadEventStartRel = 18407.3;
+  const loadEventEndRel = 18407.5;
+  const transferSize = 177321;
+  const encodedBodySize = 177021;
+  const decodedBodySize = 1252071;
 
   if (!perf.timing) {
     try {
@@ -529,9 +528,8 @@ function installChromePerformanceTimeline(win, origin) {
       "PerformanceNavigationTiming"
     )
   );
-  // Resource entries shaped like the stable classes in the same cold capture
-  // (Chrome had 19 resources before browserinfo). Query strings vary per
-  // navigation and are not part of the timing oracle.
+  // Resource entries shaped like live boq-identity + fonts (chrome resourceCount≈65;
+  // seed enough variety that BG sampling does not see a 2-entry desert).
   for (const [name, t0, dur, kind, xfer] of [
     [
       "https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq-identity.AccountsSignInUi.en.1.O.js",
