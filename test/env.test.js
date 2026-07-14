@@ -158,6 +158,10 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   assert.equal(child.length, 0);
   assert.ok(child.navigator.userAgentData);
   assert.deepEqual(child.navigator.userAgentData.brands, window.navigator.userAgentData.brands);
+  for (const key of ['userAgent', 'platform', 'languages', 'webdriver', 'hardwareConcurrency', 'userAgentData']) {
+    assert.equal(Object.getOwnPropertyDescriptor(child.navigator, key), undefined);
+    assert.equal(typeof Object.getOwnPropertyDescriptor(Object.getPrototypeOf(child.navigator), key)?.get, 'function');
+  }
   assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'plugins'), undefined);
   assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'mimeTypes'), undefined);
   assert.notEqual(child.chrome, window.chrome);

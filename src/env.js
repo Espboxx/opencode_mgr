@@ -3650,13 +3650,25 @@ function sealIframeChildRealm(parentWin, cw) {
     ["appName", () => "Netscape"],
     ["userAgentData", () => parentWin.navigator?.userAgentData || null],
   ];
+  const childNavProto = (() => {
+    try {
+      const Ctor = cw.Navigator || cw.navigator?.constructor;
+      return Ctor?.prototype || Object.getPrototypeOf(cw.navigator);
+    } catch {
+      return null;
+    }
+  })();
   for (const [k, g] of navKeys) {
     try {
-      Object.defineProperty(cw.navigator, k, {
+      Object.defineProperty(childNavProto || cw.navigator, k, {
         configurable: true,
         enumerable: true,
         get: g,
       });
+      if (childNavProto && Object.prototype.hasOwnProperty.call(cw.navigator, k)) {
+        const own = Object.getOwnPropertyDescriptor(cw.navigator, k);
+        if (own?.configurable) delete cw.navigator[k];
+      }
     } catch {
       try {
         cw.navigator[k] = g();
