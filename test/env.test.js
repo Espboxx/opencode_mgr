@@ -138,5 +138,17 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
     'loadTimes',
   ]);
   assert.equal(Object.isExtensible(child.chrome), true);
+  assert.notEqual(child.performance, window.performance);
+  const nowValues = Array.from({ length: 20 }, () => child.performance.now());
+  for (const value of [child.performance.timeOrigin, ...nowValues]) {
+    assert.ok(
+      Math.abs(value * 10 - Math.round(value * 10)) < 0.000001,
+      'bscframe performance clock must use Chrome 0.1ms precision'
+    );
+  }
+  assert.match(
+    child.Function.prototype.toString.call(child.performance.now),
+    /\[native code\]/
+  );
   window.close();
 });

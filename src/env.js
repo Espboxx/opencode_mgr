@@ -708,6 +708,42 @@ function installChromePerformanceTimeline(win, origin) {
   });
 }
 
+// BotGuard runs its VM in /_/bscframe and calls this clock thousands of times.
+// Blink reduces both values to 100us; jsdom exposes higher-resolution hrtime.
+function installBscframePerformanceClock(win) {
+  const perf = win?.performance;
+  const proto = perf && Object.getPrototypeOf(perf);
+  if (!perf || !proto || typeof win.Proxy !== "function") return;
+
+  const quantize = (value) => Math.floor(Number(value) * 10) / 10;
+  try {
+    const desc = Object.getOwnPropertyDescriptor(proto, "now");
+    if (desc?.configurable && typeof desc.value === "function") {
+      const proxy = new win.Proxy(desc.value, {
+        apply(target, thisArg, args) {
+          return quantize(Reflect.apply(target, thisArg, args));
+        },
+      });
+      Object.defineProperty(proto, "now", { ...desc, value: proxy });
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const desc = Object.getOwnPropertyDescriptor(proto, "timeOrigin");
+    if (desc?.configurable && typeof desc.get === "function") {
+      const proxy = new win.Proxy(desc.get, {
+        apply(target, thisArg, args) {
+          return quantize(Reflect.apply(target, thisArg, args));
+        },
+      });
+      Object.defineProperty(proto, "timeOrigin", { ...desc, get: proxy });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export const SPEECH_VOICES = [
   { name: "Microsoft David - English (United States)", lang: "en-US", localService: true, default: true, voiceURI: "Microsoft David - English (United States)" },
   { name: "Microsoft Zira - English (United States)", lang: "en-US", localService: true, default: false, voiceURI: "Microsoft Zira - English (United States)" },
@@ -3672,6 +3708,11 @@ function sealIframeChildRealm(parentWin, cw) {
   // streamz_date_ab: bare new Date() in child must hit Date.now like parent
   try {
     installChromeDateNowPath(cw);
+  } catch {
+    /* ignore */
+  }
+  try {
+    installBscframePerformanceClock(cw);
   } catch {
     /* ignore */
   }
