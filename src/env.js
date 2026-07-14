@@ -65,12 +65,11 @@ export const WINDOW_METRICS = {
   scrollY: 0,
 };
 
-// first_snap_ab (2026-07-14): chrome TL first-snap reads deviceMemory=8
-// (puppeteer/headless path that mints TL). Old 32 was from a different
-// chrome-devtools profile and produced bodyLen thrash / uicd under jsdom.
+// js-reverse oracle (2026-07-14): current headed Chrome 150 reports
+// deviceMemory=32, hardwareConcurrency=16, and maxTouchPoints=10.
 export const NAV_HARDWARE = {
   hardwareConcurrency: 16,
-  deviceMemory: 8,
+  deviceMemory: 32,
   maxTouchPoints: 10,
 };
 
@@ -340,13 +339,12 @@ export const MEDIA_DEVICES = [
   { deviceId: "communications", kind: "audioinput", label: "", groupId: "g1" },
 ];
 
-// Live chrome-devtools headed accounts.google.com NetworkInformation (this host):
-// puppeteer headless chrome on this host (2026-07-14): rtt 100, downlink ~1.55.
-// Older proxy-path sample used rtt 250 / downlink 0.45.
+// js-reverse oracle (2026-07-14): current headed Chrome 150 reports rtt=250
+// and downlink=1.6 on the active proxy connection.
 export const CONNECTION_INFO = {
   effectiveType: "4g",
-  rtt: 100,
-  downlink: 1.55,
+  rtt: 250,
+  downlink: 1.6,
   saveData: false,
   // omit type — live probe often has type undefined on some Chrome builds
 };
@@ -1489,13 +1487,11 @@ export function applyChromeFingerprint(win, opts = {}) {
   if (!nav) throw new Error('window.navigator missing');
   // Chrome: these live on Navigator.prototype (not own). Use defineNav.
   defineNav(win, "userAgent", () => ua);
-  defineNav(win, "appVersion", () => "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+  defineNav(win, "appVersion", () => "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36");
   defineNav(win, "platform", () => PLATFORM);
   defineNav(win, "vendor", () => "Google Inc.");
-  // first_snap_ab chrome TL: languages.length=1 (not ["zh-CN","zh"]).
-  // language string still zh-CN; only the array length is consumed in snap.
   defineNav(win, "language", () => "zh-CN");
-  defineNav(win, "languages", () => Object.freeze(["zh-CN"]));
+  defineNav(win, "languages", () => Object.freeze(["zh-CN", "zh"]));
   defineNav(win, "webdriver", () => false);
   defineNav(win, "hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency);
   defineNav(win, "deviceMemory", () => NAV_HARDWARE.deviceMemory);
@@ -1709,24 +1705,32 @@ export function applyChromeFingerprint(win, opts = {}) {
     };
   }
 
-  // Live headless Chrome on accounts.google.com (chrome_uadata_live.json):
-  // userAgentData exists but brands=[] and high-entropy fields are empty strings.
-  // Populating full Chromium brand lists is a detectable over-fingerprint vs headless.
+  // js-reverse oracle (2026-07-14): current headed Chrome 150 exposes the
+  // complete low/high-entropy User-Agent Client Hints surface.
   const uaData = {
-    brands: [],
+    brands: Object.freeze([
+      { brand: "Not;A=Brand", version: "8" },
+      { brand: "Chromium", version: "150" },
+      { brand: "Google Chrome", version: "150" },
+    ]),
     mobile: false,
-    platform: "",
+    platform: "Windows",
     async getHighEntropyValues(hints = []) {
       const out = {
-        brands: [],
+        brands: this.brands,
         mobile: false,
-        platform: "",
-        platformVersion: "",
-        architecture: "",
-        bitness: "",
+        platform: "Windows",
+        platformVersion: "19.0.0",
+        architecture: "x86",
+        bitness: "64",
+        formFactors: ["Desktop"],
         model: "",
-        uaFullVersion: "",
-        fullVersionList: [],
+        uaFullVersion: "150.0.7871.101",
+        fullVersionList: [
+          { brand: "Not;A=Brand", version: "8.0.0.0" },
+          { brand: "Chromium", version: "150.0.7871.101" },
+          { brand: "Google Chrome", version: "150.0.7871.101" },
+        ],
         wow64: false,
       };
       const filtered = { brands: out.brands, mobile: out.mobile, platform: out.platform };
@@ -3457,13 +3461,12 @@ function sealIframeChildRealm(parentWin, cw) {
     [
       "appVersion",
       () =>
-        "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
     ],
     ["platform", () => PLATFORM],
     ["vendor", () => "Google Inc."],
     ["language", () => "zh-CN"],
-    // first_snap_ab chrome TL: length=1
-    ["languages", () => Object.freeze(["zh-CN"])],
+    ["languages", () => Object.freeze(["zh-CN", "zh"])],
     ["webdriver", () => false],
     ["hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency],
     ["deviceMemory", () => NAV_HARDWARE.deviceMemory],
