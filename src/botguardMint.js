@@ -1437,7 +1437,9 @@ function installBlockMidIframe(win) {
   let iframeN = 0;
   let bscSeen = false;
 
-  // Track first bscframe src so mid-block starts after bsc, not from t0.
+  // Track first bscframe src for diagnostics. The mid probe is identified by
+  // its position and timing: Chrome creates the second early iframe before
+  // its source setter can reliably mark the first bscframe in jsdom.
   try {
     const proto = win.HTMLIFrameElement?.prototype;
     const desc = proto && Object.getOwnPropertyDescriptor(proto, 'src');
@@ -1476,11 +1478,7 @@ function installBlockMidIframe(win) {
       // (path_c: id=1 @t~40, display:none, no src). Snap iframe is @t~3200
       // (chrome_body_ops) — must NOT be blocked. Kill mid after create; do NOT
       // suppress create (that broke bang mint — BG expects create+load path).
-      const isMid =
-        bscSeen &&
-        iframeN >= 2 &&
-        Date.now() - t0 < 800 &&
-        iframeN < 3;
+      const isMid = iframeN === 2 && Date.now() - t0 < 800;
       if (isMid) {
         el.__fpMidBlocked = true;
         try {
