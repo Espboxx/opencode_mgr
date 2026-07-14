@@ -31,6 +31,10 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.equal(window.navigator.webdriver, false);
   assert.equal(window.navigator.platform, 'Win32');
   assert.ok(window.navigator.plugins?.length >= 5);
+  assert.equal(typeof window.navigator.plugins[Symbol.iterator], 'function');
+  assert.equal(window.navigator.plugins['PDF Viewer']?.name, 'PDF Viewer');
+  assert.equal(typeof window.navigator.mimeTypes[Symbol.iterator], 'function');
+  assert.equal(window.navigator.mimeTypes['application/pdf']?.type, 'application/pdf');
   assert.equal(typeof Object.getOwnPropertyDescriptor(window, 'screen')?.get, 'function');
   assert.equal(Object.getOwnPropertyDescriptor(window.navigator, 'plugins'), undefined);
   assert.equal(Object.getOwnPropertyDescriptor(window.navigator, 'mimeTypes'), undefined);

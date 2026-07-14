@@ -1569,30 +1569,65 @@ export function applyChromeFingerprint(win, opts = {}) {
       });
       plugins[pIdx++] = plugin;
     }
-    Object.defineProperty(plugins, "length", {
-      get: () => pIdx,
+    for (let i = 0; i < PLUGIN_TABLE.length; i++) {
+      const p = PLUGIN_TABLE[i];
+      const plugin = plugins[i];
+      if (plugin) {
+        Object.defineProperty(plugins, p.name, {
+          configurable: true,
+          enumerable: true,
+          value: plugin,
+          writable: false,
+        });
+      }
+    }
+    for (let i = 0; i < mIdx; i++) {
+      const mt = mimeTypes[i];
+      if (mt?.type) {
+        Object.defineProperty(mimeTypes, mt.type, {
+          configurable: true,
+          enumerable: true,
+          value: mt,
+          writable: false,
+        });
+      }
+    }
+    Object.defineProperty(PluginArray.prototype, "length", {
+      get() {
+        return pIdx;
+      },
       enumerable: true,
       configurable: true,
     });
-    Object.defineProperty(mimeTypes, "length", {
-      get: () => mIdx,
+    PluginArray.prototype.item = function item(i) {
+      return this[i] || null;
+    };
+    PluginArray.prototype.namedItem = function namedItem(n) {
+      return this[n] || null;
+    };
+    PluginArray.prototype.refresh = function refresh() {};
+    PluginArray.prototype[Symbol.iterator] = function values() {
+      return Array.prototype[Symbol.iterator].call(
+        Array.from({ length: this.length }, (_, i) => this[i])
+      );
+    };
+    Object.defineProperty(MimeTypeArray.prototype, "length", {
+      get() {
+        return mIdx;
+      },
       enumerable: true,
       configurable: true,
     });
-    plugins.item = function item(i) {
-      return plugins[i] || null;
+    MimeTypeArray.prototype.item = function item(i) {
+      return this[i] || null;
     };
-    plugins.namedItem = function namedItem(n) {
-      for (let i = 0; i < pIdx; i++) if (plugins[i]?.name === n) return plugins[i];
-      return null;
+    MimeTypeArray.prototype.namedItem = function namedItem(n) {
+      return this[n] || null;
     };
-    plugins.refresh = function refresh() {};
-    mimeTypes.item = function item(i) {
-      return mimeTypes[i] || null;
-    };
-    mimeTypes.namedItem = function namedItem(n) {
-      for (let i = 0; i < mIdx; i++) if (mimeTypes[i]?.type === n) return mimeTypes[i];
-      return null;
+    MimeTypeArray.prototype[Symbol.iterator] = function values() {
+      return Array.prototype[Symbol.iterator].call(
+        Array.from({ length: this.length }, (_, i) => this[i])
+      );
     };
     // Make Array.isArray false
     Object.setPrototypeOf(plugins, PluginArray.prototype);
