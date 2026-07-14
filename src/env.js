@@ -2399,8 +2399,8 @@ export function applyChromeFingerprint(win, opts = {}) {
   }
 
   // path_c_host_hits: chrome cold mint reads devicePixelRatio×3, inner×3.
-  // Live chrome-devtools visualViewport.scale tracks DPR (1.5 on this host),
-  // not 1. Expose getters so BG dimension probes match Blink read counts.
+  // Fresh headed Chrome keeps visualViewport.scale at page zoom 1 even when
+  // devicePixelRatio is 1.5.
   try {
     const vv = {
       get width() {
@@ -2414,7 +2414,7 @@ export function applyChromeFingerprint(win, opts = {}) {
       pageLeft: 0,
       pageTop: 0,
       get scale() {
-        return WINDOW_METRICS.devicePixelRatio;
+        return 1;
       },
       addEventListener() {},
       removeEventListener() {},
@@ -2437,7 +2437,7 @@ export function applyChromeFingerprint(win, opts = {}) {
         offsetTop: 0,
         pageLeft: 0,
         pageTop: 0,
-        scale: WINDOW_METRICS.devicePixelRatio,
+        scale: 1,
         addEventListener() {},
         removeEventListener() {},
       };
