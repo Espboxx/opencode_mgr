@@ -51,14 +51,14 @@ export const SCREEN_PROPS = {
   orientation: { type: "landscape-primary", angle: 0 },
 };
 
-// Fresh js-reverse headed Chrome page (2026-07-14): inner=1527×960,
-// outer=1542×1055, and screenX/Y=697/107. Match the complete window vector;
+// Fresh js-reverse headed Chrome page (2026-07-15): inner=1529×963,
+// outer=1544×1057, and screenX/Y=697/107. Match the complete window vector;
 // partial headless values create a different layout branch.
 export const WINDOW_METRICS = {
-  innerWidth: 1527,
-  innerHeight: 960,
-  outerWidth: 1542,
-  outerHeight: 1055,
+  innerWidth: 1529,
+  innerHeight: 963,
+  outerWidth: 1544,
+  outerHeight: 1057,
   devicePixelRatio: 1.5,
   screenX: 697,
   screenY: 107,
