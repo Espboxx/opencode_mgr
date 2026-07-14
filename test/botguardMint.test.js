@@ -215,6 +215,35 @@ test('CookieJar stores and filters by domain', () => {
   assert.ok(jar.header('https://accounts.google.com/v3').includes('__Host-GAPS='));
 });
 
+test('CookieJar rejects Domain attributes outside the response host', () => {
+  const jar = new CookieJar();
+  jar.setRaw('injected=1; Domain=.google.com; Path=/', 'auth.opencode.ai');
+
+  assert.equal(jar.header('https://accounts.google.com/'), '');
+  assert.equal(jar.get('injected'), undefined);
+});
+
+test('CookieJar rejects invalid and public-suffix-like Domain attributes', () => {
+  const jar = new CookieJar();
+  jar.setRaw('empty=1; Domain=; Path=/', 'accounts.google.com');
+  jar.setRaw('malformed=1; Domain=google..com; Path=/', 'google..com');
+  jar.setRaw('public=1; Domain=com.vn; Path=/', 'accounts.google.com.vn');
+
+  assert.equal(jar.get('empty'), undefined);
+  assert.equal(jar.get('malformed'), undefined);
+  assert.equal(jar.get('public'), undefined);
+  assert.equal(jar.header('https://attacker.com.vn/'), '');
+});
+
+test('CookieJar path matching respects path segment boundaries', () => {
+  const jar = new CookieJar();
+  jar.setRaw('signin=1; Path=/signin', 'accounts.google.com');
+
+  assert.match(jar.header('https://accounts.google.com/signin'), /signin=1/);
+  assert.match(jar.header('https://accounts.google.com/signin/x'), /signin=1/);
+  assert.doesNotMatch(jar.header('https://accounts.google.com/signing'), /signin=1/);
+});
+
 test('classifyFetchSite matches navigation origin relationships', () => {
   assert.equal(classifyFetchSite('https://accounts.google.com/x'), 'none');
   assert.equal(
@@ -227,6 +256,23 @@ test('classifyFetchSite matches navigation origin relationships', () => {
   );
   assert.equal(
     classifyFetchSite('https://accounts.google.com.vn/x', 'https://accounts.google.com/y'),
+    'cross-site'
+  );
+});
+
+test('classifyFetchSite distinguishes registrable domains under common ccTLD suffixes', () => {
+  assert.equal(
+    classifyFetchSite(
+      'https://accounts.google.com.vn/x',
+      'https://attacker.com.vn/y'
+    ),
+    'cross-site'
+  );
+});
+
+test('classifyFetchSite treats different schemes on the same host as cross-site', () => {
+  assert.equal(
+    classifyFetchSite('https://accounts.google.com/x', 'http://accounts.google.com/y'),
     'cross-site'
   );
 });

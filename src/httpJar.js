@@ -4,6 +4,42 @@
 import { ProxyAgent, fetch as ufetch, setGlobalDispatcher, getGlobalDispatcher } from 'undici';
 import { CHROME_UA, buildGoogleXhrHeaders } from './env.js';
 
+const COMMON_CCTLD_SECOND_LEVEL = new Set([
+  'com',
+  'co',
+  'net',
+  'org',
+  'gov',
+  'edu',
+  'ac',
+]);
+
+function isValidCookieDomain(domain) {
+  if (!domain || domain.length > 253) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  if (
+    labels.some(
+      (label) =>
+        label.length > 63 ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)
+    )
+  ) {
+    return false;
+  }
+  return !(
+    labels.length === 2 &&
+    labels[1].length === 2 &&
+    COMMON_CCTLD_SECOND_LEVEL.has(labels[0])
+  );
+}
+
+function pathMatches(requestPath, cookiePath) {
+  if (requestPath === cookiePath) return true;
+  if (!requestPath.startsWith(cookiePath)) return false;
+  return cookiePath.endsWith('/') || requestPath[cookiePath.length] === '/';
+}
+
 export class CookieJar {
   constructor() {
     /** @type {Map<string,{name:string,value:string,domain:string,path:string,hostOnly:boolean}>} */
@@ -46,7 +82,15 @@ export class CookieJar {
     for (const attr of parts.slice(1)) {
       const low = attr.toLowerCase();
       if (low.startsWith('domain=')) {
-        domain = attr.slice(7).replace(/^\./, '').toLowerCase();
+        const candidate = attr.slice(7).replace(/^\./, '').toLowerCase();
+        const responseHost = String(host || '').toLowerCase();
+        if (
+          !isValidCookieDomain(candidate) ||
+          (candidate !== responseHost && !responseHost.endsWith('.' + candidate))
+        ) {
+          return;
+        }
+        domain = candidate;
         hostOnly = false;
       } else if (low.startsWith('path=')) {
         path = attr.slice(5) || '/';
@@ -79,8 +123,7 @@ export class CookieJar {
         ? host === c.domain
         : host === c.domain || host.endsWith('.' + c.domain);
       if (!hostOk) continue;
-      // path prefix
-      if (c.path && c.path !== '/' && !u.pathname.startsWith(c.path)) continue;
+      if (c.path && !pathMatches(u.pathname, c.path)) continue;
       out.push(c);
     }
     out.sort((a, b) => b.path.length - a.path.length);
@@ -120,9 +163,14 @@ export function installProxy(proxy) {
   return prev;
 }
 
-function siteKey(hostname) {
-  const labels = hostname.toLowerCase().split('.').filter(Boolean);
-  return labels.slice(-2).join('.');
+function siteKey(url) {
+  const labels = url.hostname.toLowerCase().split('.').filter(Boolean);
+  const suffixLength =
+    labels.at(-1)?.length === 2 &&
+    COMMON_CCTLD_SECOND_LEVEL.has(labels.at(-2))
+      ? 3
+      : 2;
+  return url.protocol + '//' + labels.slice(-suffixLength).join('.');
 }
 
 export function classifyFetchSite(url, referer) {
@@ -130,7 +178,7 @@ export function classifyFetchSite(url, referer) {
   const target = new URL(url);
   const source = new URL(referer);
   if (target.origin === source.origin) return 'same-origin';
-  if (siteKey(target.hostname) === siteKey(source.hostname)) return 'same-site';
+  if (siteKey(target) === siteKey(source)) return 'same-site';
   return 'cross-site';
 }
 
