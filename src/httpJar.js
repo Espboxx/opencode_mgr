@@ -210,13 +210,17 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
           'X-Chrome-ID-Consistency-Request': chromeIdConsistencyHeader(),
         }
       : {}),
-    ...(isNav && !isAccountsGoogle
+    ...(isNav
       ? {
           'upgrade-insecure-requests': '1',
-          'sec-fetch-dest': 'document',
-          'sec-fetch-mode': 'navigate',
-          'sec-fetch-site': classifyFetchSite(url, opts.referer),
-          'sec-fetch-user': '?1',
+          ...(isAccountsGoogle
+            ? {}
+            : {
+                'sec-fetch-dest': 'document',
+                'sec-fetch-mode': 'navigate',
+                'sec-fetch-site': classifyFetchSite(url, opts.referer),
+                'sec-fetch-user': '?1',
+              }),
         }
       : {}),
     ...(opts.headers || {}),
