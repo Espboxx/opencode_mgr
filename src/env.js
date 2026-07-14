@@ -6523,6 +6523,9 @@ function loadChromeFontWidths() {
 export async function createFingerprintEnv(opts = {}) {
   const { JSDOM, VirtualConsole, requestInterceptor } = await import("jsdom");
   const url = opts.url || DEFAULT_URL;
+  // Chrome reaches the Google sign-in document from www.google.com in the
+  // OAuth redirect; BotGuard can read this through document.referrer.
+  const referrer = opts.referrer ?? "https://www.google.com/";
   const html =
     opts.html ||
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in - Google Accounts</title></head><body><div id="root"></div></body></html>';
@@ -6598,6 +6601,7 @@ export async function createFingerprintEnv(opts = {}) {
         };
   const dom = new JSDOM(html, {
     url,
+    referrer,
     pretendToBeVisual: true,
     runScripts: "dangerously",
     resources: opts.resources !== undefined ? opts.resources : resourcesOpt,

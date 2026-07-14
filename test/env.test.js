@@ -26,6 +26,7 @@ test('env.js exports substantial Chrome fingerprint tables', () => {
 test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   const { window } = await createFingerprintEnv();
   assert.equal(window.__FINGERPRINT_APPLIED__, true);
+  assert.equal(window.document.referrer, 'https://www.google.com/');
   assert.equal(window.navigator.userAgent, CHROME_UA);
   assert.equal(window.navigator.webdriver, false);
   assert.equal(window.navigator.platform, 'Win32');
