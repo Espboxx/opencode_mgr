@@ -32,6 +32,10 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.ok(window.navigator.plugins?.length >= 5);
   assert.equal(typeof window.chrome.loadTimes, 'function');
   assert.equal(typeof window.chrome.csi, 'function');
+  assert.equal(Object.isExtensible(window.chrome), true);
+  window.chrome.__botguardRuntimeProbe = 1;
+  assert.equal(window.chrome.__botguardRuntimeProbe, 1);
+  delete window.chrome.__botguardRuntimeProbe;
   // Live headless Chrome reports userAgentData with empty brands[]
   assert.ok(window.navigator.userAgentData != null);
   assert.ok(Array.isArray(window.navigator.userAgentData.brands));

@@ -2044,16 +2044,6 @@ export function applyChromeFingerprint(win, opts = {}) {
   win.chrome.setClientEncryptionKeys = function setClientEncryptionKeys() {};
   win.chrome.addTrustedSyncEncryptionRecoveryMethod =
     function addTrustedSyncEncryptionRecoveryMethod() {};
-  // mint_host_hits / encode_ab: jsdom thrash win.chrome ×100+ while chrome
-  // natural reads csi once. Seal after install so BG cannot walk/mutate keys.
-  try {
-    Object.freeze(win.chrome.app?.InstallState);
-    Object.freeze(win.chrome.app?.RunningState);
-    Object.freeze(win.chrome.app);
-    Object.freeze(win.chrome);
-  } catch {
-    /* ignore */
-  }
 
   // Live chrome-devtools on first load: speechSynthesis.getVoices() => []
   // (voices populate async). Returning 5 OS voices immediately is a diverge.
