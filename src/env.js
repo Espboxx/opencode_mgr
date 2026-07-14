@@ -31,8 +31,8 @@ export const UA_DATA_BRANDS = [
 ];
 
 export const UA_DATA_FULL_VERSION_LIST = [
-  { brand: "Chromium", version: "150.0.0.0" },
-  { brand: "Google Chrome", version: "150.0.0.0" },
+  { brand: "Chromium", version: "150.0.7871.115" },
+  { brand: "Google Chrome", version: "150.0.7871.115" },
   { brand: "Not_A Brand", version: "10.0.0.24" },
 ];
 
@@ -788,9 +788,9 @@ export const SEC_CH_HEADERS = {
   "sec-ch-ua-arch": '"x86"',
   "sec-ch-ua-bitness": '"64"',
   "sec-ch-ua-form-factors": '"Desktop"',
-  "sec-ch-ua-full-version": '"150.0.7871.101"',
+  "sec-ch-ua-full-version": '"150.0.7871.115"',
   "sec-ch-ua-full-version-list":
-    '"Not;A=Brand";v="8.0.0.0", "Chromium";v="150.0.7871.101", "Google Chrome";v="150.0.7871.101"',
+    '"Not;A=Brand";v="8.0.0.0", "Chromium";v="150.0.7871.115", "Google Chrome";v="150.0.7871.115"',
   "sec-ch-ua-model": '""',
   "sec-ch-ua-wow64": "?0",
 };
@@ -1756,11 +1756,11 @@ export function applyChromeFingerprint(win, opts = {}) {
         bitness: "64",
         formFactors: ["Desktop"],
         model: "",
-        uaFullVersion: "150.0.7871.101",
+        uaFullVersion: "150.0.7871.115",
         fullVersionList: [
           { brand: "Not;A=Brand", version: "8.0.0.0" },
-          { brand: "Chromium", version: "150.0.7871.101" },
-          { brand: "Google Chrome", version: "150.0.7871.101" },
+          { brand: "Chromium", version: "150.0.7871.115" },
+          { brand: "Google Chrome", version: "150.0.7871.115" },
         ],
         wow64: false,
       };
