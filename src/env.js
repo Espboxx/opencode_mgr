@@ -3526,6 +3526,7 @@ function sealIframeChildRealm(parentWin, cw) {
     ["product", () => "Gecko"],
     ["appCodeName", () => "Mozilla"],
     ["appName", () => "Netscape"],
+    ["userAgentData", () => parentWin.navigator?.userAgentData || null],
   ];
   for (const [k, g] of navKeys) {
     try {

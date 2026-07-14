@@ -137,6 +137,8 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
   assert.equal(child.frameElement, iframe);
   assert.equal(child.length, 0);
+  assert.ok(child.navigator.userAgentData);
+  assert.deepEqual(child.navigator.userAgentData.brands, window.navigator.userAgentData.brands);
   assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'plugins'), undefined);
   assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'mimeTypes'), undefined);
   assert.notEqual(child.chrome, window.chrome);
