@@ -11,8 +11,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const __envDir = dirname(fileURLToPath(import.meta.url));
 
-// Current Chrome oracle (js-reverse, 2026-07-14) reports major version 150.
-export const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+export const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 export const CHROME_VERSION = "131.0.0.0";
 export const PLATFORM = "Win32";
 export const DEFAULT_URL = "https://accounts.google.com/v3/signin/identifier";
