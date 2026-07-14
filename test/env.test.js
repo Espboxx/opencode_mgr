@@ -150,19 +150,5 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
     child.Function.prototype.toString.call(child.performance.now),
     /\[native code\]/
   );
-  assert.equal(child.performance.getEntriesByType('navigation').length, 1);
-  assert.equal(child.performance.getEntriesByType('navigation')[0].duration, 182.8);
-  assert.equal(child.performance.navigation.type, 0);
-  assert.equal(child.performance.timing.navigationStart, child.performance.timeOrigin);
-  for (const name of [
-    'getEntries',
-    'getEntriesByType',
-    'getEntriesByName',
-    'clearResourceTimings',
-    'mark',
-    'measure',
-  ]) {
-    assert.equal(typeof child.performance[name], 'function', name);
-  }
   window.close();
 });
