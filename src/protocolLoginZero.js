@@ -26,6 +26,24 @@ import {
 } from './botguardMint.js';
 import { OPENAUTH, RPC } from './env.js';
 
+export function initialPostAuthReferer(documentUrl) {
+  return new URL(documentUrl).origin + '/';
+}
+
+export function advancePostAuthNavigation(
+  currentUrl,
+  target,
+  referer,
+  { metaRefresh = false } = {}
+) {
+  let url = absUrl(currentUrl, target);
+  if (metaRefresh && url) url = url.replace(/#.*$/, '');
+  return {
+    url,
+    referer: metaRefresh ? new URL(currentUrl).origin + '/' : referer,
+  };
+}
+
 /**
  * Resolve mint host for zero-browser path.
  * Default is always jsdom+env.js (criterion 1+4). Chrome/CDP is never default.
@@ -944,8 +962,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
 
       for (const u0 of hops2) {
         let u = u0;
-        // Chrome chain: Referer is the *previous* hop, never the URL being fetched.
-        let prevReferer = new URL(pwdReferer || pageUrl).origin + '/';
+        // HTTP redirects preserve the initiating-document Referer; meta refresh updates it.
+        let prevReferer = initialPostAuthReferer(pwdReferer || pageUrl);
         for (let i = 0; i < 20; i++) {
           const hopReferer = prevReferer;
           r = await jarFetch(sessionJar, u, {
@@ -970,7 +988,12 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               );
             }
           }
-          let loc2 = absUrl(u, r.headers.get('location'));
+          const redirectHop = advancePostAuthNavigation(
+            u,
+            r.headers.get('location'),
+            prevReferer
+          );
+          const loc2 = redirectHop.url;
           if (r.status >= 300 && r.status < 400 && loc2) {
             if (loc2.includes('auth.opencode.ai') || loc2.includes('opencode.ai')) {
               const codeM = loc2.match(/[?&]code=([^&]+)/);
@@ -980,6 +1003,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               }
               // form_post may land with id_token later
             }
+            prevReferer = redirectHop.referer;
             u = loc2;
             continue;
           }
@@ -1051,10 +1075,14 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
                 }
               }
               if (!next && metaR) next = metaR[1];
-              prevReferer = new URL(u).origin + '/';
-              u = absUrl(u, next);
-              // Drop hash fragment for undici GET (some 401s tied to # alone)
-              u = u.replace(/#.*$/, '');
+              const metaHop = advancePostAuthNavigation(
+                u,
+                next,
+                prevReferer,
+                { metaRefresh: true }
+              );
+              prevReferer = metaHop.referer;
+              u = metaHop.url;
               meta.hops.push({
                 step: 'post-auth-meta-refresh',
                 status: r.status,

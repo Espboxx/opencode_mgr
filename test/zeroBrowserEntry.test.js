@@ -19,6 +19,51 @@ test('zero-browser post-auth flow preserves regional Google hosts', () => {
   assert.ok(!zero.includes('Never fetch SetSID/consent on regional TLD'));
 });
 
+test('post-auth navigation preserves a regional HTTP redirect host', async () => {
+  const { advancePostAuthNavigation } = await import('../src/protocolLoginZero.js');
+  const hop = advancePostAuthNavigation(
+    'https://accounts.google.com/CheckCookie',
+    'https://accounts.google.com.vn/SetSID?ssdc=1',
+    'https://accounts.google.com/'
+  );
+
+  assert.equal(hop.url, 'https://accounts.google.com.vn/SetSID?ssdc=1');
+});
+
+test('post-auth navigation preserves the initiating referer across HTTP redirects', async () => {
+  const { advancePostAuthNavigation, initialPostAuthReferer } =
+    await import('../src/protocolLoginZero.js');
+  const initiatingReferer = initialPostAuthReferer(
+    'https://accounts.google.com/v3/signin/challenge/pwd?TL=secret'
+  );
+  const first = advancePostAuthNavigation(
+    'https://accounts.google.com/CheckCookie',
+    'https://accounts.google.com.vn/SetSID',
+    initiatingReferer
+  );
+  const second = advancePostAuthNavigation(
+    first.url,
+    'https://accounts.google.com.vn/signin/oauth/consent',
+    first.referer
+  );
+
+  assert.equal(first.referer, 'https://accounts.google.com/');
+  assert.equal(second.referer, 'https://accounts.google.com/');
+});
+
+test('post-auth navigation switches referer after a regional meta refresh', async () => {
+  const { advancePostAuthNavigation } = await import('../src/protocolLoginZero.js');
+  const hop = advancePostAuthNavigation(
+    'https://accounts.google.com.vn/SetSID?ssdc=1',
+    '/signin/oauth/consent#approval',
+    'https://accounts.google.com/',
+    { metaRefresh: true }
+  );
+
+  assert.equal(hop.url, 'https://accounts.google.com.vn/signin/oauth/consent');
+  assert.equal(hop.referer, 'https://accounts.google.com.vn/');
+});
+
 test('src/chromeMint.js is not on shipped path (research-only if present)', () => {
   // Skeptic claimed src/chromeMint.js:263 spawns Chromium on success path.
   // chromeMint must not live under src/ — optional research probes only.
