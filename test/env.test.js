@@ -1,0 +1,111 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyChromeFingerprint,
+  createFingerprintEnv,
+  buildGoogleXhrHeaders,
+  chromeIdConsistencyHeader,
+  googExtDshHeader,
+  SYSTEM_FONTS,
+  MEDIA_QUERIES,
+  CHROME_UA,
+  OPENAUTH,
+  RPC,
+} from '../src/env.js';
+
+test('env.js exports substantial Chrome fingerprint tables', () => {
+  assert.ok(SYSTEM_FONTS.length >= 40, 'fonts table large');
+  assert.ok(MEDIA_QUERIES.length >= 15, 'media queries large');
+  assert.ok(CHROME_UA.includes('Chrome/131'));
+  assert.equal(RPC.email, 'MI613e');
+  assert.equal(RPC.password, 'B4hajb');
+  assert.ok(OPENAUTH.googleClientId.includes('apps.googleusercontent.com'));
+});
+
+test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
+  const { window } = await createFingerprintEnv();
+  assert.equal(window.__FINGERPRINT_APPLIED__, true);
+  assert.equal(window.navigator.userAgent, CHROME_UA);
+  assert.equal(window.navigator.webdriver, false);
+  assert.equal(window.navigator.platform, 'Win32');
+  assert.ok(window.navigator.plugins?.length >= 5);
+  assert.equal(typeof window.chrome.loadTimes, 'function');
+  assert.equal(typeof window.chrome.csi, 'function');
+  // Live headless Chrome reports userAgentData with empty brands[]
+  assert.ok(window.navigator.userAgentData != null);
+  assert.ok(Array.isArray(window.navigator.userAgentData.brands));
+  assert.equal(typeof window.navigator.userAgentData.getHighEntropyValues, 'function');
+  const hdr = buildGoogleXhrHeaders({ dsh: 'S1:2', cookie: 'a=1' });
+  assert.ok(hdr['x-goog-ext-278367001-jspb']);
+  assert.ok(hdr['x-goog-ext-391502476-jspb'].includes('S1:2'));
+  assert.ok(hdr['X-Chrome-ID-Consistency-Request'].includes('device_id='));
+  assert.ok(chromeIdConsistencyHeader().includes('version=1'));
+  assert.equal(googExtDshHeader('S9:9'), '["S9:9","lso"]');
+});
+
+test('applyChromeFingerprint requires window with navigator', async () => {
+  const { window } = await createFingerprintEnv();
+  applyChromeFingerprint(window);
+  assert.equal(window.__FINGERPRINT_APPLIED__, true);
+});
+
+test('layout metrics give non-zero span offsetWidth (font-probe path)', async () => {
+  // path_c_dim_values: chrome font branch uses span.offsetWidth; jsdom default 0
+  // forced screen.avail* residual. env.js installChromeLayoutMetrics must win
+  // over HTMLElement.prototype.offsetWidth.
+  const { window } = await createFingerprintEnv();
+  const span = window.document.createElement('span');
+  span.style.cssText = 'position:absolute;left:-9999px;font:72px monospace';
+  span.textContent = 'mmmmmmmmmmlli';
+  window.document.body.appendChild(span);
+  assert.ok(span.offsetWidth > 0, 'offsetWidth must be non-zero, got ' + span.offsetWidth);
+  assert.ok(span.offsetHeight > 0, 'offsetHeight must be non-zero');
+  // classic probe at 72px monospace matches chrome fixture (~468)
+  assert.ok(
+    span.offsetWidth > 400 && span.offsetWidth < 600,
+    '72px monospace probe width chrome-like, got ' + span.offsetWidth
+  );
+  assert.equal(window.outerHeight, 2058);
+  assert.equal(window.screen.availHeight, 1440);
+  assert.equal(window.devicePixelRatio, 1.5);
+});
+
+test('default span X uses 16px chrome metrics not 72px bloat', async () => {
+  // screen_branch_trace: BG probes "X" with no font size → chrome ow≈9–11, oh≈18–23.
+  // Prior bug: resolveFontSize fell back to 72 → ow≈56 poisoned body digest.
+  const { window } = await createFingerprintEnv();
+  const span = window.document.createElement('span');
+  span.textContent = 'X';
+  span.style.cssText =
+    'display:inline !important;visibility:hidden !important;float:none !important;clear:none !important;border:0 !important;margin:6px !important';
+  window.document.body.appendChild(span);
+  assert.ok(span.offsetWidth > 0 && span.offsetWidth < 20, 'X width, got ' + span.offsetWidth);
+  assert.ok(span.offsetHeight > 0 && span.offsetHeight < 30, 'X height, got ' + span.offsetHeight);
+  const cs = window.getComputedStyle(span);
+  assert.equal(cs.fontSize, '16px');
+  assert.ok(!/depends on user agent|medium/i.test(cs.fontFamily + cs.fontSize));
+});
+
+test('requestIdleCallback is present so BG does not fall back to setTimeout(0)', async () => {
+  // hook_bg_timeout_m: BG uses requestIdleCallback when available, else setTimeout(K,0).
+  // path_c residual: jsdom stVals ends with 0; chrome uses idle/gstatic 30000 path.
+  const { window } = await createFingerprintEnv();
+  assert.equal(typeof window.requestIdleCallback, 'function');
+  assert.equal(typeof window.cancelIdleCallback, 'function');
+  const fired = await new Promise((resolve) => {
+    const id = window.requestIdleCallback(
+      (deadline) => {
+        resolve({
+          id,
+          hasDeadline: !!deadline,
+          timeRemaining: typeof deadline?.timeRemaining,
+        });
+      },
+      { timeout: 4 }
+    );
+    setTimeout(() => resolve({ id, timedOut: true }), 200);
+  });
+  assert.ok(fired.id != null);
+  assert.equal(fired.timedOut, undefined);
+  assert.equal(fired.timeRemaining, 'function');
+});

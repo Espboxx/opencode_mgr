@@ -1,28 +1,48 @@
 // renderer/app.js — 纯前端逻辑 + ipc 编排
-// window.api 由 src/preload.js 注入，renderer 无需 import。
-// 数据形状见 docs/api-discovery.md "统一数据结构"：
-//   AccountRecord = { email, status, lastError?, dashboard?: DashboardData, lastFetchAt? }
-//   DashboardData = { email, balance, limits:{fiveHour,week,month:{usedPercent,resetInSec,status}|null}, keys:[{id,name,keyDisplay,key,timeUsed,email}] }
+// window.api 由 src/preload.js 注入。公开记录含 id，无 password/authCookie/完整 sk- key。
 
 const tbody = document.getElementById('tbody');
 const keyPanel = document.getElementById('key-panel');
+const statusBar = document.getElementById('status-bar');
 let records = [];
+let busy = false;
 
-// 余额单位选择：balance 按"分→元"(/100) 转换后格式化两位小数。
-// 理由：Stripe 风格余额常以分存储；opencode billing.balance:0→$0.00 两种单位都成立，
-// 但若 balance 实际是元则 /100 会把 $5 显示成 $0.05，e2e (Task 8) 核对真实 dashboard 后定。
-// 如需切回"直接美元"，把 `(b / 100).toFixed(2)` 改为 `b.toFixed(2)`。
+function setBusy(v) {
+  busy = v;
+  document.getElementById('btn-refresh-all').disabled = v;
+  if (statusBar) {
+    if (v) {
+      statusBar.hidden = false;
+      statusBar.textContent = '全部刷新中…';
+    } else {
+      updateStatusBar();
+    }
+  }
+}
+
+function updateStatusBar() {
+  if (!statusBar || busy) return;
+  const n = records.length;
+  const online = records.filter((r) => r.status === '在线').length;
+  const failed = records.filter((r) => r.status === '失败' || r.status === '在线(数据失败)').length;
+  statusBar.hidden = false;
+  if (!n) {
+    statusBar.textContent = '暂无账号，点击「添加账号」';
+  } else {
+    statusBar.textContent = `${n} 个账号 · ${online} 在线${failed ? ` · ${failed} 异常` : ''}`;
+  }
+}
+
 function fmtBalance(b) {
   if (b == null) return '<span class="muted">—</span>';
   return `$${(b / 100).toFixed(2)}`;
 }
 
-// 限额显示选择：直接显示 usedPercent（"已用%"），不转 100-usedPercent（"剩余%"）。
-// 理由：opencode 自身 dashboard 显示已用%；spec 提"剩余额度"由余额($) 列覆盖。
-// e2e 时据真实 dashboard 页面文字确认；如需"剩余"改为 `(100 - l.usedPercent)`。
 function fmtLimit(l) {
   if (!l) return '<span class="muted">—</span>';
-  return `${l.usedPercent ?? '?'}%<span class="reset">${fmtReset(l.resetInSec)}</span>`;
+  const status =
+    l.status && l.status !== 'ok' ? ` <span class="warn">${esc(l.status)}</span>` : '';
+  return `${l.usedPercent ?? '?'}%${status}<span class="reset">${fmtReset(l.resetInSec)}</span>`;
 }
 
 function fmtReset(sec) {
@@ -32,16 +52,22 @@ function fmtReset(sec) {
   return `重置 ${h}h${m}m`;
 }
 
+function fmtTime(ts) {
+  if (!ts) return '<span class="muted">—</span>';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function rowClass(r) {
   if (r.status === '在线') return 'online';
+  if (r.status === '刷新中' || r.status === '登录中') return 'busy';
   if (r.status === '失败' || (r.status || '').startsWith('需')) return 'failed';
+  if (r.status === '在线(数据失败)') return 'warn-row';
   if (r.status === '需手动验证') return 'manual';
   return '';
 }
 
-// 注：本应用为本地 Electron 桌面工具，数据来自本地账号文件 + 同源 opencode SSR，
-// 故 email/key 等通过 innerHTML 注入。trusted 本地上下文，可接受。
-// 如需更强 XSS 防护，可改用 textContent 逐列构建 td。
 function esc(s) {
   if (s == null) return '';
   return String(s)
@@ -52,83 +78,166 @@ function esc(s) {
     .replace(/'/g, '&#39;');
 }
 
+function rowKey(r) {
+  return r.id || r.email;
+}
+
 function render() {
   tbody.innerHTML = '';
   for (const r of records) {
     const d = r.dashboard || {};
     const limits = d.limits || {};
-    // subscribed 来自 dashboard（fetch 后才有）；false=无 Go 订阅，undefined=未抓取
     const noSub = d.subscribed === false;
+    const errTitle = r.lastError ? esc(r.lastError) : '';
+    const key = esc(rowKey(r));
     const tr = document.createElement('tr');
     tr.className = rowClass(r);
+    tr.dataset.key = rowKey(r);
     tr.innerHTML = `
-      <td>${esc(r.email)}</td>
-      <td title="${esc(r.lastError || '')}">${esc(r.status || '—')}${noSub ? ' <span class="muted">(未订阅)</span>' : ''}</td>
+      <td class="email" title="${esc(r.email)}">${esc(r.email)}</td>
+      <td class="note-cell" title="${esc(r.note || '')}">${r.note ? esc(r.note) : '<span class="muted">—</span>'}</td>
+      <td title="${errTitle}">${esc(r.status || '—')}${noSub ? ' <span class="muted">(未订阅)</span>' : ''}${
+        r.lastError && r.status !== '在线'
+          ? `<span class="err-hint" title="${errTitle}">⚠</span>`
+          : ''
+      }</td>
       <td>${fmtBalance(d.balance)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.fiveHour)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.week)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.month)}</td>
+      <td class="time">${fmtTime(r.lastFetchAt)}</td>
       <td class="ops">
-        <button data-act="login" data-email="${esc(r.email)}">重登</button>
-        <button data-act="refresh" data-email="${esc(r.email)}">刷新</button>
-        <button data-act="keys" data-email="${esc(r.email)}">Keys</button>
-        <button data-act="note" data-email="${esc(r.email)}">${r.note ? '备注●' : '备注'}</button>
-        <button data-act="delete" data-email="${esc(r.email)}">删除</button>
+        <button data-act="login" data-key="${key}" ${r.status === '登录中' ? 'disabled' : ''}>重登</button>
+        <button data-act="refresh" data-key="${key}" ${r.status === '刷新中' ? 'disabled' : ''}>刷新</button>
+        <button data-act="keys" data-key="${key}">Keys</button>
+        <button data-act="note" data-key="${key}">${r.note ? '备注●' : '备注'}</button>
+        <button data-act="delete" data-key="${key}" class="danger">删除</button>
       </td>`;
     tbody.appendChild(tr);
   }
+  updateStatusBar();
+}
+
+function findByKey(key) {
+  return records.find((x) => x.id === key || x.email === key);
 }
 
 function upsert(rec) {
-  const i = records.findIndex(x => x.email === rec.email);
+  let i = -1;
+  if (rec.id) i = records.findIndex((x) => x.id === rec.id);
+  if (i < 0 && rec.email) i = records.findIndex((x) => x.email === rec.email);
   if (i >= 0) records[i] = { ...records[i], ...rec };
   else records.push(rec);
   render();
 }
 
 document.getElementById('btn-add-account').onclick = () => window.api.addAccount();
-document.getElementById('btn-refresh-all').onclick = () => window.api.refreshAll();
+document.getElementById('btn-add-protocol').onclick = async () => {
+  const email = window.prompt('Google 邮箱');
+  if (!email) return;
+  const password = window.prompt('密码');
+  if (!password) return;
+  setBusy(true);
+  try {
+    records = (await window.api.addAccount({ email: email.trim(), password })) || records;
+    render();
+  } finally {
+    setBusy(false);
+  }
+};
+document.getElementById('btn-import-txt').onclick = async () => {
+  if (!window.confirm('从 测试账号.txt 批量协议登录？\n（headless，需本机代理可访问 Google）')) return;
+  setBusy(true);
+  if (statusBar) {
+    statusBar.hidden = false;
+    statusBar.textContent = '协议导入登录中…';
+  }
+  try {
+    records = (await window.api.importAccountsTxt()) || records;
+    render();
+  } catch (e) {
+    window.alert(e.message || String(e));
+  } finally {
+    setBusy(false);
+  }
+};
+document.getElementById('btn-refresh-all').onclick = async () => {
+  setBusy(true);
+  try {
+    await window.api.refreshAll();
+  } finally {
+    setBusy(false);
+    render();
+  }
+};
 
 tbody.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
-  if (!b) return;
-  const email = b.dataset.email;
+  if (!b || b.disabled) return;
+  const key = b.dataset.key;
   const act = b.dataset.act;
-  if (act === 'login') window.api.loginOne(email);
-  else if (act === 'refresh') window.api.refreshOne(email);
-  else if (act === 'keys') showKeys(email);
+  const r = findByKey(key);
+  if (act === 'login') window.api.loginOne(key);
+  else if (act === 'refresh') window.api.refreshOne(key);
+  else if (act === 'keys') showKeys(key);
   else if (act === 'note') {
-    // 浏览器原生 prompt：预填当前备注，空串则清除。Electron renderer 支持 window.prompt
-    const r = records.find(x => x.email === email);
     const cur = (r && r.note) || '';
-    const v = window.prompt(`编辑备注 — ${email}`, cur);
+    const label = (r && r.email) || key;
+    const v = window.prompt(`编辑备注 — ${label}`, cur);
     if (v !== null) {
-      window.api.setNote(email, v);
-      // upsert 由 onUpdate 推送处理；此处乐观更新避免等回推
-      if (r) { r.note = v || undefined; render(); }
+      window.api.setNote(key, v);
+      if (r) {
+        r.note = v || undefined;
+        render();
+      }
     }
-  }
-  else if (act === 'delete') {
-    records = await window.api.deleteOne(email);
+  } else if (act === 'delete') {
+    const label = (r && r.email) || key;
+    if (!window.confirm(`确定删除账号？\n${label}`)) return;
+    records = await window.api.deleteOne(key);
     render();
+    if (keyPanel.dataset.key === key) {
+      keyPanel.innerHTML = '';
+      delete keyPanel.dataset.key;
+    }
   }
 });
 
-function showKeys(email) {
-  const r = records.find(x => x.email === email);
+function showKeys(key) {
+  const r = findByKey(key);
+  const email = (r && r.email) || key;
   const keys = (r && r.dashboard && r.dashboard.keys) || [];
+  keyPanel.dataset.key = key;
   keyPanel.innerHTML = `<div class="key-list">
-    <h3>${esc(email)} — API Keys</h3>
-    ${keys.length ? `<table><thead><tr><th>ID</th><th>名称</th><th>显示</th><th>最后使用</th></tr></thead><tbody>
-      ${keys.map(k => `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td>${esc(k.keyDisplay ?? '—')}</td><td>${esc(k.timeUsed ?? '—')}</td></tr>`).join('')}
-    </tbody></table>` : '<p class="muted">无 key</p>'}
+    <div class="key-list-head">
+      <h3>${esc(email)} — API Keys</h3>
+      <button type="button" id="btn-close-keys" class="ghost">关闭</button>
+    </div>
+    ${
+      keys.length
+        ? `<table><thead><tr><th>ID</th><th>名称</th><th>显示</th><th>最后使用</th></tr></thead><tbody>
+      ${keys
+        .map(
+          (k) =>
+            `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td><code>${esc(k.keyDisplay ?? '—')}</code></td><td>${esc(k.timeUsed ?? '—')}</td></tr>`
+        )
+        .join('')}
+    </tbody></table>`
+        : '<p class="muted">无 key</p>'
+    }
   </div>`;
+  document.getElementById('btn-close-keys')?.addEventListener('click', () => {
+    keyPanel.innerHTML = '';
+    delete keyPanel.dataset.key;
+  });
 }
 
 (async () => {
   records = await window.api.getAccounts();
   render();
   window.api.onUpdate(upsert);
-  // 删除/取消添加后整列表替换（单条 update 无法表达删除）
-  window.api.onUpdateAll((list) => { records = list; render(); });
+  window.api.onUpdateAll((list) => {
+    records = list;
+    render();
+  });
 })();

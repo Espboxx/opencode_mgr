@@ -131,12 +131,61 @@ evaluate 实现：遍历 `Object.values(_$HY.r)`，取每个 `.v`，按上述特
 
 字段缺失 → null / []。UI 显示 usedPercent（"5%"）+ resetInSec 转成 "3h26m" 倒计时。
 
-## 登录可行性（实测）
+## 登录可行性（实测 2026-07-13 更新）
 
-- Google 自动填账密**触发 captcha**（"输入您看到/听到的文字"），即使带 `--disable-blink-features=AutomationControlled`。
-- fresh 账号（rogurgaonkvs.in 域）登录成功率高，但首次需过 captcha。
-- **session 持久化方案确认可行**：`auth` cookie 有效期约 1 年，存下后长期免登。无需 refresh token 机制——cookie 过期才重新登录。
-- 降级：captcha 出现时弹窗人工过（spec 已设计）。
+### 协议链（已还原）
+
+```
+GET  auth.opencode.ai/authorize?client_id=app&redirect_uri=…&response_type=code&state=
+  Set-Cookie: authorization=… (JWE, OpenAuth session)
+GET  auth.opencode.ai/google/authorize
+  → 302 accounts.google.com/o/oauth2/v2/auth
+     client_id=131418603332-…apps.googleusercontent.com
+     response_type=id_token  response_mode=form_post
+     redirect_uri=https://auth.opencode.ai/google/callback
+POST accounts.google.com/v3/signin/_/AccountsSignInUi/data/batchexecute
+     rpcids=MI613e   // 提交 email，需 BotGuard token `!…`
+POST …/batchexecute  rpcids=B4hajb  // 提交 password，需另一枚 `!…`
+  → CheckCookie → oauth/consent
+POST auth.opencode.ai/google/callback  (id_token + state)
+  → 302 opencode.ai/auth/callback?code=…
+  → Set-Cookie: auth=Fe26.2**…   // 最终 session
+```
+
+### BotGuard + 登录实现（2026-07-13）
+
+#### 零浏览器路径（默认 `OPENCODE_LOGIN_MODE=zero`）
+
+| 模块 | 职责 |
+|------|------|
+| `src/env.js` | 大型 Chrome 131 Win10 指纹（navigator/plugins/UA-CH/WebGL/Audio/fonts/…） |
+| `src/botguardMint.js` | 从 identifier HTML 抽 bfkj + ds:4 program，在 env 内 `eval` 铸 token |
+| `src/httpJar.js` | undici CookieJar + Google batchexecute 头 |
+| `src/protocolLoginZero.js` | OpenAuth → mint → MI613e → mint → B4hajb → callback → `auth` |
+
+- 登录页 `ds:4`：`bfkj` interpreter ~65KB + **动态 program ~37KB**（`uOa…` 前缀）+ `globalName=botguard`。
+- 真实 attestation 形如 `!4OOl44fNAAZwgpee…`。
+- **现状**：jsdom+env 下 mint 常返回 `FNL~` 或 program 回声，**尚不能稳定产出 `!` token**（见 mint-gap 记录）。默认会降级 pure/browser，除非 `OPENCODE_LOGIN_NO_FALLBACK=1`。
+
+#### CDP+undici 路径（`mode=pure` 降级）
+
+- `src/protocolLoginPure.js`：Chromium 组包 + undici 发出（`meta.pureOk`）。
+- batchexecute 关键头：`Cookie(__Host-GAPS/OTZ)`、`x-goog-ext-*`、`X-Chrome-ID-Consistency-Request`、`X-Same-Domain`。
+
+#### 环境变量
+
+- `OPENCODE_LOGIN_MODE=zero|pure|browser`（默认 **zero**）
+- `OPENCODE_LOGIN_NO_FALLBACK=1`
+- `OPENCODE_PROXY` / `HTTPS_PROXY`（默认 `http://127.0.0.1:7897`）
+- `OPENCODE_NO_PROXY=1`
+
+CLI：`node scripts/login-protocol.mjs [email] [zero|pure|browser]`
+
+### 其它
+
+- fresh 账号（rogurgaonkvs.in）成功率高；captcha 时 headless 会抛错。
+- **session 持久化**：`auth` cookie ~1 年；dashboard 已是纯 HTTP。
+- CLI：`node scripts/login-protocol.mjs [email] [pure|browser]`
 
 ## 对原 spec/plan 的影响
 

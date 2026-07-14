@@ -1,14 +1,216 @@
-body { font-family: system-ui, sans-serif; margin: 16px; color: #222; }
-header { display: flex; justify-content: space-between; align-items: center; }
-.actions button { margin-left: 8px; padding: 6px 12px; }
-table { width: 100%; border-collapse: collapse; margin-top: 12px; }
-th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; font-size: 13px; vertical-align: top; }
-th { background: #f5f5f5; }
-tr.online { color: #080; }
-tr.failed, tr.manual { color: #c00; font-weight: 600; }
-td.ops button { margin-right: 4px; }
-td .reset { display: block; font-size: 11px; color: #888; }
-.key-list { background: #fafafa; padding: 8px; border: 1px solid #eee; margin-top: 8px; }
-.key-list h3 { margin: 0 0 6px; font-size: 14px; }
-.key-list table { font-size: 12px; }
-.muted { color: #999; }
+:root {
+  --bg: #f7f8fa;
+  --card: #fff;
+  --border: #e5e7eb;
+  --text: #1f2937;
+  --muted: #9ca3af;
+  --online: #047857;
+  --failed: #b91c1c;
+  --warn: #b45309;
+  --busy: #1d4ed8;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --danger: #dc2626;
+  --header-bg: #f3f4f6;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  margin: 0;
+  padding: 16px 20px 24px;
+  color: var(--text);
+  background: var(--bg);
+  min-height: 100vh;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.title-block h1 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+}
+
+.status-bar {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 1.2em;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--header-bg);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.table-wrap {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: calc(100vh - 180px);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 960px;
+}
+
+th, td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 13px;
+  vertical-align: top;
+}
+
+th {
+  background: var(--header-bg);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+tr:last-child td { border-bottom: none; }
+
+tr.online { color: var(--online); }
+tr.failed, tr.manual { color: var(--failed); font-weight: 600; }
+tr.warn-row { color: var(--warn); }
+tr.busy { color: var(--busy); }
+
+td.email {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+td.note-cell {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+td.time {
+  white-space: nowrap;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+td.ops {
+  white-space: nowrap;
+}
+
+td.ops button {
+  margin: 0 4px 4px 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+td .reset {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+td .warn {
+  font-size: 11px;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.err-hint {
+  margin-left: 4px;
+  cursor: help;
+}
+
+.muted { color: var(--muted); font-weight: 400; }
+
+#key-panel { margin-top: 12px; }
+
+.key-list {
+  background: var(--card);
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.key-list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.key-list h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.key-list table {
+  min-width: 0;
+  font-size: 12px;
+}
+
+.key-list code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  background: var(--header-bg);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
