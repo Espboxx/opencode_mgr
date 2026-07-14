@@ -14,19 +14,16 @@ const SCRATCH_IDENT =
   process.env.OPENCODE_SCRATCH_IDENT ||
   'C:\\Users\\93715\\AppData\\Local\\Temp\\grok-goal-67a1457cd9bc\\implementer\\ident.html';
 const FRESH_SCRATCH_IDENT = SCRATCH_IDENT.replace(/(\.[^\\/.]+)$/, '_fresh$1');
-const SCRATCH_IDENT_SKIP = existsSync(SCRATCH_IDENT)
+const IDENT_PATH = existsSync(FRESH_SCRATCH_IDENT) ? FRESH_SCRATCH_IDENT : SCRATCH_IDENT;
+const IDENT_SKIP = existsSync(IDENT_PATH)
   ? false
-  : `external BotGuard fixture unavailable: ${SCRATCH_IDENT}`;
-const MINT_IDENT = existsSync(FRESH_SCRATCH_IDENT) ? FRESH_SCRATCH_IDENT : SCRATCH_IDENT;
-const MINT_IDENT_SKIP = existsSync(MINT_IDENT)
-  ? false
-  : `external BotGuard fixture unavailable: ${MINT_IDENT}`;
+  : `external BotGuard fixture unavailable: ${IDENT_PATH}`;
 
 test('extractBotguardPack finds interpreter+program in real HTML sample', {
-  skip: SCRATCH_IDENT_SKIP,
+  skip: IDENT_SKIP,
 }, () => {
-  assert.ok(existsSync(SCRATCH_IDENT), 'scratch ident.html must exist from earlier fetch');
-  const html = readFileSync(SCRATCH_IDENT, 'utf8');
+  assert.ok(existsSync(IDENT_PATH), 'scratch ident.html must exist from earlier fetch');
+  const html = readFileSync(IDENT_PATH, 'utf8');
   const pack = extractBotguardPack(html);
   assert.equal(pack.globalName, 'botguard');
   assert.ok(pack.interpreter.length > 10000, 'interpreter large');
@@ -36,9 +33,9 @@ test('extractBotguardPack finds interpreter+program in real HTML sample', {
 });
 
 test('extractWizContext reads at/fSid/bl from HTML', {
-  skip: SCRATCH_IDENT_SKIP,
+  skip: IDENT_SKIP,
 }, () => {
-  const html = readFileSync(SCRATCH_IDENT, 'utf8');
+  const html = readFileSync(IDENT_PATH, 'utf8');
   // fake page url with params
   const pageUrl =
     'https://accounts.google.com/v3/signin/identifier?dsh=S1:2&rart=ANgoxcX&continue=https%3A%2F%2Fx&client_id=cid&nonce=n&state=s&redirect_uri=https%3A%2F%2Fauth.opencode.ai%2Fgoogle%2Fcallback';
@@ -52,10 +49,10 @@ test('extractWizContext reads at/fSid/bl from HTML', {
 });
 
 test('mintBotguardToken produces ! attestation via env+interpreter', {
-  skip: MINT_IDENT_SKIP,
+  skip: IDENT_SKIP,
 }, async () => {
   // Prefer fresh HTML when available (program is session-bound); fall back to scratch sample
-  const htmlPath = MINT_IDENT;
+  const htmlPath = IDENT_PATH;
   assert.ok(existsSync(htmlPath), 'identifier HTML sample required');
   const html = readFileSync(htmlPath, 'utf8');
   const pack = extractBotguardPack(html);
