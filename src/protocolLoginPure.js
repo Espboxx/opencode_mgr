@@ -17,12 +17,12 @@
 import puppeteer from 'puppeteer';
 import { ProxyAgent, fetch as ufetch, setGlobalDispatcher, getGlobalDispatcher } from 'undici';
 import { killProcessTree } from './processUtil.js';
+import { CHROME_UA } from './env.js';
 
 const AUTHORIZE_BASE =
   'https://auth.opencode.ai/authorize?client_id=app&redirect_uri=https%3A%2F%2Fopencode.ai%2Fauth%2Fcallback&response_type=code&state=';
 const DEFAULT_TIMEOUT_MS = 3 * 60 * 1000;
-const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const UA = CHROME_UA;
 
 export class LoginError extends Error {
   constructor(message) {
