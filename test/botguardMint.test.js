@@ -327,6 +327,17 @@ test('batchUrl and batchBody shape', () => {
   });
   assert.ok(u.includes('rpcids=MI613e'));
   assert.ok(u.includes('f.sid=123'));
+  assert.doesNotMatch(u, /(?:^|[?&])soc-(?:app|platform|device)=/);
+  assert.match(
+    batchUrl({
+      rpcids: 'MI613e',
+      sourcePath: '/v3/signin/identifier',
+      fSid: '123',
+      bl: 'boq',
+      soc: true,
+    }),
+    /soc-app=1.*soc-platform=1.*soc-device=1/
+  );
   const body = batchBody('MI613e', [null, 'a@b.com'], 'AT');
   assert.ok(body.includes('f.req='));
   assert.ok(body.includes('at=AT'));

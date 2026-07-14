@@ -263,9 +263,9 @@ export function forceAccountsGoogleCom(url) {
  *
  * chrome_b4_full_capture (2026-07-14): live B4hajb URL includes TL=… query
  * param (full 64-char session token from MI). Without it Google returns
- * wrb null [3] even after MI613e TL:true. Live Chrome also omits
- * soc-app/platform/device on B4; keep them for MI compatibility unless
- * caller sets soc=false.
+ * wrb null [3] even after MI613e TL:true. Fresh js-reverse captures show
+ * Chrome omits soc-app/platform/device on both MI613e and B4hajb; callers
+ * can opt into the legacy fields with soc=true when replaying an old fixture.
  */
 export function batchUrl({
   rpcids,
@@ -275,7 +275,7 @@ export function batchUrl({
   dsh,
   hl = 'en-US',
   TL,
-  soc = true,
+  soc = false,
 }) {
   const qs = new URLSearchParams({
     rpcids,
