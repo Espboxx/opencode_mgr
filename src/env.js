@@ -2096,6 +2096,16 @@ export function applyChromeFingerprint(win, opts = {}) {
   win.chrome.setClientEncryptionKeys = function setClientEncryptionKeys() {};
   win.chrome.addTrustedSyncEncryptionRecoveryMethod =
     function addTrustedSyncEncryptionRecoveryMethod() {};
+  try {
+    Object.defineProperty(win, "chrome", {
+      configurable: false,
+      enumerable: true,
+      writable: true,
+      value: win.chrome,
+    });
+  } catch {
+    /* ignore */
+  }
 
   // Live chrome-devtools on first load: speechSynthesis.getVoices() => []
   // (voices populate async). Returning 5 OS voices immediately is a diverge.

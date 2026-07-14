@@ -36,6 +36,7 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.equal(Object.getOwnPropertyDescriptor(window.navigator, 'mimeTypes'), undefined);
   assert.equal(typeof Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.navigator), 'plugins')?.get, 'function');
   assert.equal(typeof window.chrome.loadTimes, 'function');
+  assert.equal(Object.getOwnPropertyDescriptor(window, 'chrome')?.configurable, false);
   assert.equal(typeof window.chrome.csi, 'function');
   assert.equal(Object.isExtensible(window.chrome), true);
   window.chrome.__botguardRuntimeProbe = 1;
