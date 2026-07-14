@@ -333,12 +333,13 @@ function decodeR52(tok) {
 function padChromeHostReads(win) {
   if (!win || process.env.OPENCODE_MINT_HOST_PAD === '0') return;
   try {
-    for (let i = 0; i < 4; i++) void win.devicePixelRatio;
-    for (let i = 0; i < 3; i++) {
+    // Match Chrome cold totals: dpr×3, inner×3, outer×2.
+    for (let i = 0; i < 2; i++) void win.devicePixelRatio;
+    for (let i = 0; i < 2; i++) {
       void win.innerWidth;
       void win.innerHeight;
     }
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 1; i++) {
       void win.outerWidth;
       void win.outerHeight;
     }
@@ -382,8 +383,8 @@ function padChromeHostReads(win) {
       /* ignore */
     }
     void win.isSecureContext;
-    for (let i = 0; i < 4; i++) void win.navigator?.userAgent;
-    for (let i = 0; i < 3; i++) void win.navigator?.plugins;
+    for (let i = 0; i < 3; i++) void win.navigator?.userAgent;
+    for (let i = 0; i < 2; i++) void win.navigator?.plugins;
     void win.navigator?.plugins?.length;
     void win.navigator?.mimeTypes;
     void win.navigator?.languages;
@@ -398,14 +399,11 @@ function padChromeHostReads(win) {
     } catch {
       /* ignore */
     }
-    // Date.now pad: chrome ~8–9; bare jsdom often 6
+    // Date.now/Math.random pad: Chrome cold is one call above bare jsdom.
     if (typeof win.Date?.now === 'function') {
       win.Date.now();
-      win.Date.now();
-      win.Date.now();
     }
-    // Do NOT pad Math.random / Function.toString — host_delta_mint showed
-    // pre-mint random thrash inflated prev (→96) and flipped marker 004b→004c.
+    if (typeof win.Math?.random === 'function') win.Math.random();
   } catch {
     /* ignore */
   }
