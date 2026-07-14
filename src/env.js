@@ -2889,9 +2889,7 @@ function installChromeLayoutMetrics(win) {
   // Keep subpixel floats — chrome does; integer-round poisoned digest.
   const GBCR_PROBE = "getBoundingClientRect";
   // Missing-font fallback width factor for that probe string (em units).
-  // Current Chrome oracle (2026-07-14) reports the sans-serif fallback at
-  // 12957.146484375px; the older 12974.40625px capture no longer matches.
-  const GBCR_MISSING_W_EM = 12957.146484375 / (GBCR_PROBE.length * 1200);
+  const GBCR_MISSING_W_EM = 12974.40625 / (GBCR_PROBE.length * 1200);
   const GBCR_MISSING_H_EM = 1737.3333740234375 / 1200;
   // Fonts that measured wider than fallback on this host (installed).
   const GBCR_PRESENT = {
