@@ -791,13 +791,6 @@ export async function mintBotguardToken(pack) {
     } catch {
       /* ignore */
     }
-    // bg.f is optional — lucky once-TL keys were [m,bg,a,AOa_] without f
-    try {
-      if (typeof bg.f === 'function' && process.env.OPENCODE_MINT_CALL_F !== '0')
-        bg.f(() => {});
-    } catch {
-      /* ignore */
-    }
     if (!typeChars) {
       identifierInput.value = addr;
       identifierInput.setAttribute('data-initial-value', addr);
@@ -1007,7 +1000,7 @@ export async function mintBotguardToken(pack) {
         // yields bodyLen≈39 prev≈29 TL:true. Later snaps thrash → bodyLen 3–7.
         // F() assigns G.f early and queues W while M pending; on push.15 M()
         // delivers W(q,n). chrome_body_ops calls f at a-start (queued).
-        // Strategy: (1) poll for bg.f ASAP after a() and call f×2 to QUEUE W
+        // Strategy: poll for bg.f ASAP after a() and queue one natural W call
         // before bsc completes; (2) also call on push.15 if not yet delivered;
         // (3) FIRST snap ~80ms after push.15 (not 3200ms).
         const earlyF = process.env.OPENCODE_MINT_EARLY_F !== '0';
@@ -1015,7 +1008,7 @@ export async function mintBotguardToken(pack) {
         try {
           let fCalls = 0;
           let saw15 = false;
-          const maxF = Number(process.env.OPENCODE_MINT_F_COUNT || 2);
+          const maxF = Number(process.env.OPENCODE_MINT_F_COUNT || 1);
           const callF = () => {
             if (fCalls >= maxF || typeof bg.f !== 'function') return false;
             try {
