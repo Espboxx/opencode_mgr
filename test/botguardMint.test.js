@@ -215,6 +215,35 @@ test('CookieJar stores and filters by domain', () => {
   assert.ok(jar.header('https://accounts.google.com/v3').includes('__Host-GAPS='));
 });
 
+test('CookieJar keeps same-name cookies isolated by domain', () => {
+  const jar = new CookieJar();
+  jar.setRaw('SID=com-value; Domain=.google.com; Path=/', 'accounts.google.com');
+  jar.setRaw('SID=vn-value; Domain=.google.com.vn; Path=/', 'accounts.google.com.vn');
+
+  assert.match(jar.header('https://accounts.google.com/signin/oauth/consent'), /SID=com-value/);
+  assert.doesNotMatch(jar.header('https://accounts.google.com/signin/oauth/consent'), /vn-value/);
+  assert.match(jar.header('https://accounts.google.com.vn/accounts/SetSID'), /SID=vn-value/);
+  assert.doesNotMatch(jar.header('https://accounts.google.com.vn/accounts/SetSID'), /com-value/);
+  assert.equal(jar.entries().filter((c) => c.name === 'SID').length, 2);
+});
+
+test('CookieJar distinguishes host-only and domain cookies', () => {
+  const jar = new CookieJar();
+  jar.setRaw('LSID=host; Path=/', 'accounts.google.com');
+  jar.setRaw('LSID=domain; Domain=.google.com; Path=/', 'accounts.google.com');
+
+  assert.match(jar.header('https://accounts.google.com/'), /LSID=host/);
+  assert.match(jar.header('https://accounts.google.com/'), /LSID=domain/);
+  assert.doesNotMatch(jar.header('https://mail.google.com/'), /LSID=host/);
+  assert.match(jar.header('https://mail.google.com/'), /LSID=domain/);
+});
+
+test('CookieJar does not leak OpenAuth cookies to Google', () => {
+  const jar = new CookieJar();
+  jar.setRaw('authorization=secret; Domain=auth.opencode.ai; Path=/', 'auth.opencode.ai');
+  assert.equal(jar.header('https://accounts.google.com/'), '');
+});
+
 test('batchUrl and batchBody shape', () => {
   const u = batchUrl({
     rpcids: 'MI613e',

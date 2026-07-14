@@ -6,7 +6,7 @@ import { CHROME_UA, buildGoogleXhrHeaders } from './env.js';
 
 export class CookieJar {
   constructor() {
-    /** @type {Map<string,{name:string,value:string,domain:string,path:string}>} */
+    /** @type {Map<string,{name:string,value:string,domain:string,path:string,hostOnly:boolean}>} */
     this.m = new Map();
   }
 
@@ -40,25 +40,20 @@ export class CookieJar {
     if (eq < 0) return;
     const name = parts[0].slice(0, eq);
     const value = parts[0].slice(eq + 1);
-    let domain = host;
+    let domain = String(host || '').toLowerCase();
+    let hostOnly = true;
     let path = '/';
-    for (const a of parts.slice(1)) {
-      const low = a.toLowerCase();
-      if (low.startsWith('domain=')) domain = a.slice(7).replace(/^\./, '');
-      else if (low.startsWith('path=')) path = a.slice(5);
+    for (const attr of parts.slice(1)) {
+      const low = attr.toLowerCase();
+      if (low.startsWith('domain=')) {
+        domain = attr.slice(7).replace(/^\./, '').toLowerCase();
+        hostOnly = false;
+      } else if (low.startsWith('path=')) {
+        path = attr.slice(5) || '/';
+      }
     }
-    // Regional accounts.google.com.vn → treat as google.com apex so SID
-    // family is sent to accounts.google.com consent (avoids 401 malformed).
-    if (/accounts\.google\.com\.[a-z]{2,3}$/i.test(domain)) {
-      domain = 'google.com';
-    }
-    if (/^accounts\.google\.com\.[a-z]{2,3}$/i.test(host) && domain === host) {
-      domain = 'accounts.google.com';
-    }
-    // One entry per cookie name (latest wins). Multi-domain duplicates
-    // (SID@google.com + SID@accounts.google.com.vn) broke Cookie headers.
-    const key = name;
-    this.m.set(key, { name, value, domain, path });
+    const key = [name, domain, path, hostOnly ? 'H' : 'D'].join('\t');
+    this.m.set(key, { name, value, domain, path, hostOnly });
   }
 
   /**
@@ -67,7 +62,7 @@ export class CookieJar {
    */
   header(url, opts = {}) {
     const u = new URL(url);
-    const out = new Map();
+    const out = [];
     const googleHost = /google\.(com|[a-z]{2,3})(:\d+)?$/i.test(u.hostname);
     for (const c of this.m.values()) {
       // Never send OpenAuth/opencode cookies to Google (malformed Cookie → 401)
@@ -79,21 +74,17 @@ export class CookieJar {
       ) {
         continue;
       }
-      const hostOk =
-        u.hostname === c.domain ||
-        u.hostname.endsWith('.' + c.domain) ||
-        (googleHost &&
-          (c.domain === 'google.com' ||
-            c.domain === 'accounts.google.com' ||
-            /\.google\./i.test(c.domain) ||
-            /google\.com$/i.test(c.domain))) ||
-        (u.hostname.includes('opencode') && c.domain.includes('opencode'));
+      const host = u.hostname.toLowerCase();
+      const hostOk = c.hostOnly
+        ? host === c.domain
+        : host === c.domain || host.endsWith('.' + c.domain);
       if (!hostOk) continue;
       // path prefix
       if (c.path && c.path !== '/' && !u.pathname.startsWith(c.path)) continue;
-      out.set(c.name, c.name + '=' + c.value);
+      out.push(c);
     }
-    return [...out.values()].join('; ');
+    out.sort((a, b) => b.path.length - a.path.length);
+    return out.map((c) => c.name + '=' + c.value).join('; ');
   }
 
   get(name) {
