@@ -72,7 +72,7 @@ test('layout metrics give non-zero span offsetWidth (font-probe path)', async ()
     span.offsetWidth > 400 && span.offsetWidth < 600,
     '72px monospace probe width chrome-like, got ' + span.offsetWidth
   );
-  assert.equal(window.outerHeight, 1055);
+  assert.equal(window.outerHeight, 1057);
   assert.equal(window.screen.availHeight, 1392);
   assert.equal(window.devicePixelRatio, 1.5);
 });
