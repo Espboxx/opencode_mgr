@@ -1929,7 +1929,8 @@ export function applyChromeFingerprint(win, opts = {}) {
   // fe_flag_reverse: chrome _.x.Fe layout emit reads BarProp.*.visible=true for
   // menubar/toolbar/locationbar/personalbar/scrollbars/statusbar, plus
   // screenLeft/Top (alias of screenX/Y), closed=false, opener=null,
-  // frameElement=null. Fresh headed Chrome has three child frames at submit.
+  // frameElement=null, length=1 (iframe count). Missing bars → layout flag 0
+  // on gstatic path and incomplete host digest on interpreter mint.
   try {
     const BarProp = function BarProp() {};
     try {
@@ -1991,11 +1992,21 @@ export function applyChromeFingerprint(win, opts = {}) {
   } catch {
     win.frameElement = null;
   }
-  // Keep the top-level frame count from the headed Chrome submit snapshot.
+  // chrome cold mint: window.length = 1 (bscframe present). Prefer 1 once
+  // any iframe exists; start at 0 then seal path may bump — default 1 matches
+  // fe_flag_reverse snap at layout emit.
   try {
-    define(win, "length", () => 3);
+    define(win, "length", () => {
+      try {
+        const n = win.frames?.length;
+        if (typeof n === "number" && n >= 0) return n || 1;
+      } catch {
+        /* ignore */
+      }
+      return 1;
+    });
   } catch {
-    win.length = 3;
+    /* ignore */
   }
 
   // Live puppeteer headless Chrome on this host (path_c_oracle chromeEnv):
