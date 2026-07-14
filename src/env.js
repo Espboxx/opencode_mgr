@@ -44,14 +44,18 @@ export const SCREEN_PROPS = {
   orientation: { type: "landscape-primary", angle: 0 },
 };
 
-// Current js-reverse headed Chrome window metrics (2026-07-14).
+// mint_outer_ab: outer 1540×1054 → r52 next~360 no AAAA; outer 1898×1058 →
+// next~41 hasAAAA (chrome-like size). same_prog_gstatic with 1540 regressed to
+// next=245. Prefer size-branch outer; layout vector still uses screen×dpr.
+// path_c_dim_values / path_c_native_mint live puppeteer headless on this host:
+// outerHeight=2058 (not 1058). Match chrome cold outer for body digest.
 // fe_flag_reverse (2026-07-14): chrome layout emit reads screenX/Y/Left/Top=15
 // (not 0). Zero values flip layout host digest vs TL path.
 export const WINDOW_METRICS = {
-  innerWidth: 1527,
-  innerHeight: 960,
-  outerWidth: 1542,
-  outerHeight: 1055,
+  innerWidth: 1525,
+  innerHeight: 904,
+  outerWidth: 1898,
+  outerHeight: 2058,
   devicePixelRatio: 1.5,
   screenX: 15,
   screenY: 15,
