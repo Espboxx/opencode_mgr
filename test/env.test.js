@@ -116,3 +116,21 @@ test('requestIdleCallback is present so BG does not fall back to setTimeout(0)',
   assert.equal(fired.timedOut, undefined);
   assert.equal(fired.timeRemaining, 'function');
 });
+
+test('bscframe keeps hidden-frame geometry and frame identity', async () => {
+  const { window } = await createFingerprintEnv({
+    url: 'https://accounts.google.com/v3/signin/identifier',
+  });
+  const iframe = window.document.createElement('iframe');
+  iframe.style.display = 'none';
+  window.document.body.appendChild(iframe);
+  iframe.src = '/_/bscframe';
+  await new Promise((resolve) => setTimeout(resolve, 300));
+
+  const child = iframe.contentWindow;
+  assert.equal(child.location.href, 'https://accounts.google.com/_/bscframe');
+  assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
+  assert.equal(child.frameElement, iframe);
+  assert.equal(child.length, 0);
+  window.close();
+});

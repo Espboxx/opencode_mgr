@@ -3496,8 +3496,9 @@ function sealIframeChildRealm(parentWin, cw) {
   }
   // child_realm_probe residual (2026-07-14): jsdom bscframe child defaults
   // devicePixelRatio=1 while parent is 1.5 — chrome child matches parent dpr.
-  // Also mirror window dims/screen so R() post-success q=contentWindow probes
-  // do not see a 1×1 empty realm (path_c dpr×3 on parent only when child ok).
+  // The real hidden /_/bscframe has a 0×0 viewport while outer window and
+  // screen metrics still match Chrome. Keep the child frame identity intact:
+  // BotGuard executes its VM in this realm and can observe frameElement.
   try {
     const dpr = (() => {
       try {
@@ -3508,8 +3509,8 @@ function sealIframeChildRealm(parentWin, cw) {
     })();
     const dimKeys = [
       ["devicePixelRatio", () => dpr],
-      ["innerWidth", () => WINDOW_METRICS.innerWidth],
-      ["innerHeight", () => WINDOW_METRICS.innerHeight],
+      ["innerWidth", () => 0],
+      ["innerHeight", () => 0],
       ["outerWidth", () => WINDOW_METRICS.outerWidth],
       ["outerHeight", () => WINDOW_METRICS.outerHeight],
       // Match parent chrome screen offset (fe_flag_reverse: 15, not 0)
@@ -3563,7 +3564,6 @@ function sealIframeChildRealm(parentWin, cw) {
       for (const [k, g] of [
         ["closed", () => false],
         ["opener", () => null],
-        ["frameElement", () => null],
       ]) {
         try {
           Object.defineProperty(cw, k, {
