@@ -73,6 +73,19 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.equal(googExtDshHeader('S9:9'), '["S9:9","lso"]');
 });
 
+test('canvas fixture is limited to the captured 220x30 surface', async () => {
+  const { window } = await createFingerprintEnv();
+  const canvas = window.document.createElement('canvas');
+  canvas.getContext('2d');
+  const blank = canvas.toDataURL();
+  canvas.width = 220;
+  canvas.height = 30;
+  canvas.getContext('2d');
+  const classic = canvas.toDataURL();
+  assert.notEqual(blank.length, classic.length);
+  assert.ok(classic.length > blank.length);
+});
+
 test('applyChromeFingerprint requires window with navigator', async () => {
   const { window } = await createFingerprintEnv();
   applyChromeFingerprint(window);

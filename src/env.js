@@ -6890,7 +6890,7 @@ function isClassicFpCanvas(canvas) {
   if (!canvas) return false;
   const w = canvas.width | 0;
   const h = canvas.height | 0;
-  return canvas.__ctx2dBound && !canvas.__glBound && w > 0 && h > 0 && w <= 300 && h <= 150;
+  return canvas.__ctx2dBound && !canvas.__glBound && w === 220 && h === 30;
 }
 
 function hardenCanvasFingerprint(win, rand) {
