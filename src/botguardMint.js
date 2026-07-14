@@ -1005,14 +1005,12 @@ export async function mintBotguardToken(pack) {
 
         // chrome_snap_timeline (2026-07-14): first asyncSnap @t≈138ms after f.W
         // yields bodyLen≈39 prev≈29 TL:true. Later snaps thrash → bodyLen 3–7.
-        // The natural push.15 stamp is ~156ms on this host. Keep the historical
-        // eager queue by default; OPENCODE_MINT_F_DELAY_MS allows the reverse
-        // A/B where f is queued after push.15 instead of before it.
+        // F() assigns G.f early and queues W while M pending; on push.15 M()
+        // delivers W(q,n). chrome_body_ops calls f at a-start (queued).
+        // Strategy: (1) poll for bg.f ASAP after a() and call f×2 to QUEUE W
+        // before bsc completes; (2) also call on push.15 if not yet delivered;
+        // (3) FIRST snap ~80ms after push.15 (not 3200ms).
         const earlyF = process.env.OPENCODE_MINT_EARLY_F !== '0';
-        const fDelayMs = Math.max(
-          0,
-          Number(process.env.OPENCODE_MINT_F_DELAY_MS || 0)
-        );
         let saw15At = 0;
         try {
           let fCalls = 0;
@@ -1028,31 +1026,15 @@ export async function mintBotguardToken(pack) {
               return false;
             }
           };
-          const delayedF = fDelayMs > 0;
-          const scheduleF = (delay = fDelayMs) => {
-            if (fCalls >= maxF) return;
-            setTimeout(() => {
-              if (fCalls >= maxF) return;
-              if (!callF()) setTimeout(() => callF(), 1);
-              if (!delayedF && fCalls < maxF) setTimeout(() => callF(), 1);
-            }, Math.max(0, delay));
-          };
-          if (process.env.OPENCODE_MINT_CALL_F === '1' || earlyF || delayedF) {
+          if (process.env.OPENCODE_MINT_CALL_F === '1' || earlyF) {
             // Poll for G.f after a() — F installs it early; queue W while M pending
             let polls = 0;
             const pollF = () => {
               polls++;
               if (fCalls >= maxF) return;
               if (typeof bg.f === 'function') {
-                if (delayedF && !saw15) {
-                  if (polls < 40) setTimeout(pollF, 0);
-                  return;
-                }
-                if (delayedF) scheduleF();
-                else {
-                  callF();
-                  if (fCalls < maxF) setTimeout(() => callF(), 1);
-                }
+                callF();
+                if (fCalls < maxF) setTimeout(() => callF(), 1);
                 return;
               }
               if (polls < 40) setTimeout(pollF, 0);
@@ -1072,16 +1054,13 @@ export async function mintBotguardToken(pack) {
                     ) {
                       saw15 = true;
                       saw15At = Date.now();
-                      if (delayedF) scheduleF();
-                      else {
-                        // Ensure f delivered (if poll missed queue window)
-                        Promise.resolve().then(() => {
-                          if (fCalls < maxF) {
-                            callF();
-                            setTimeout(() => callF(), 1);
-                          }
-                        });
-                      }
+                      // Ensure f delivered (if poll missed queue window)
+                      Promise.resolve().then(() => {
+                        if (fCalls < maxF) {
+                          callF();
+                          setTimeout(() => callF(), 1);
+                        }
+                      });
                     }
                   } catch {
                     /* ignore */
@@ -1095,11 +1074,8 @@ export async function mintBotguardToken(pack) {
             }
             setTimeout(() => {
               if (!saw15 && fCalls < maxF) {
-                if (delayedF) scheduleF();
-                else {
-                  callF();
-                  setTimeout(() => callF(), 1);
-                }
+                callF();
+                setTimeout(() => callF(), 1);
               }
             }, 800);
           }
