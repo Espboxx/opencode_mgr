@@ -9,6 +9,7 @@ import {
   SYSTEM_FONTS,
   MEDIA_QUERIES,
   CHROME_UA,
+  chromeOtzValue,
   OPENAUTH,
   RPC,
 } from '../src/env.js';
@@ -39,6 +40,7 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.ok(hdr['x-goog-ext-278367001-jspb']);
   assert.ok(hdr['x-goog-ext-391502476-jspb'].includes('S1:2'));
   assert.equal(hdr['Accept-Language'], undefined);
+  assert.equal(hdr.Cookie, 'a=1; OTZ=' + chromeOtzValue());
   assert.ok(hdr['X-Chrome-ID-Consistency-Request'].includes('device_id='));
   assert.ok(chromeIdConsistencyHeader().includes('version=1'));
   assert.equal(googExtDshHeader('S9:9'), '["S9:9","lso"]');

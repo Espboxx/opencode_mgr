@@ -17,6 +17,13 @@ export const PLATFORM = "Win32";
 export const DEFAULT_URL = "https://accounts.google.com/v3/signin/identifier";
 export const FINGERPRINT_SEED = 0x6f7a3131;
 
+// Natural Chrome sessions on this host expose OTZ in document.cookie and on
+// MI613e requests. Keep it configurable because Google can rotate the value.
+export const CHROME_OTZ_DEFAULT = "8685782_24_24__24_";
+export function chromeOtzValue() {
+  return process.env.OPENCODE_OTZ || CHROME_OTZ_DEFAULT;
+}
+
 export const UA_DATA_BRANDS = [
   { brand: "Chromium", version: "150" },
   { brand: "Google Chrome", version: "150" },
@@ -789,16 +796,10 @@ export function chromeIdConsistencyHeader() {
 export function buildGoogleXhrHeaders({ dsh, cookie, referer, extra = {} } = {}) {
   let cookieStr = cookie || "";
   // OTZ is present on successful browser MI requests; synthesize if absent.
-  // Live Chrome: OTZ=8693536_24_24__24_ (timezone window cookie).
+  // Live Chrome on this host: OTZ=8685782_24_24__24_ (timezone window cookie).
   if (!/(?:^|;\s*)OTZ=/.test(cookieStr)) {
-    const mins = Math.floor(Date.now() / 60000);
-    const otz = `${mins}_24_24__24_`;
+    const otz = chromeOtzValue();
     cookieStr = cookieStr ? `${cookieStr}; OTZ=${otz}` : `OTZ=${otz}`;
-  }
-  // Live Chrome MI uses OTZ like 8693536_24_24__24_ (stable-ish window id).
-  // Prefer a deterministic-looking value over pure epoch noise.
-  if (!/(?:^|;\s*)OTZ=/.test(cookieStr) || /OTZ=\d{1,7}_24_24__24_/.test(cookieStr) === false) {
-    /* already synthesized above if missing */
   }
   return {
     Accept: "*/*",

@@ -12,6 +12,7 @@ import {
   CHROME_UA,
   WINDOW_METRICS,
   SCREEN_PROPS,
+  chromeOtzValue,
 } from './env.js';
 import { fetch as ufetch, getGlobalDispatcher } from 'undici';
 
@@ -641,9 +642,15 @@ export async function mintBotguardToken(pack) {
 
   // Inject session cookies if provided (GAPS / NID / etc.) so document.cookie
   // matches the HTTP jar BotGuard may fingerprint.
-  if (pack.cookie && typeof pack.cookie === 'string') {
+  const mintCookie =
+    typeof pack.cookie === 'string' && pack.cookie.length
+      ? /(?:^|;\s*)OTZ=/.test(pack.cookie)
+        ? pack.cookie
+        : pack.cookie + '; OTZ=' + chromeOtzValue()
+      : 'OTZ=' + chromeOtzValue();
+  if (mintCookie) {
     try {
-      for (const part of pack.cookie.split(';')) {
+      for (const part of mintCookie.split(';')) {
         const t = part.trim();
         if (!t) continue;
         try {
