@@ -188,6 +188,14 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   assert.equal(child.performance.eventCounts.size, 36);
   assert.equal(child.performance.interactionCount, 0);
   assert.equal(child.performance.onresourcetimingbufferfull, null);
+  const navigationEntry = child.performance.getEntriesByType('navigation')[0];
+  const resourceEntry = child.performance.getEntriesByType('resource')[0];
+  assert.deepEqual(Object.getOwnPropertyNames(navigationEntry), []);
+  assert.deepEqual(Object.getOwnPropertyNames(resourceEntry), []);
+  assert.equal(navigationEntry.constructor.name, 'PerformanceNavigationTiming');
+  assert.equal(resourceEntry.constructor.name, 'PerformanceResourceTiming');
+  assert.equal(Object.prototype.toString.call(navigationEntry), '[object PerformanceNavigationTiming]');
+  assert.equal(Object.prototype.toString.call(resourceEntry), '[object PerformanceResourceTiming]');
   assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(child.performance)), [
     'timeOrigin',
     'onresourcetimingbufferfull',

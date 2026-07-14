@@ -521,6 +521,138 @@ function reorderPerformancePrototype(perfProto) {
   }
 }
 
+function makePerformanceEntryObject(win, values, kind) {
+  const makeCtor = (name) => {
+    const Ctor = { [name]: function () {} }[name];
+    try {
+      win.__fpPerfCtors = win.__fpPerfCtors || [];
+      win.__fpPerfCtors.push(Ctor);
+    } catch {
+      /* ignore */
+    }
+    return Ctor;
+  };
+  const defineTag = (proto, tag) => {
+    try {
+      Object.defineProperty(proto, Symbol.toStringTag, {
+        value: tag,
+        configurable: true,
+      });
+    } catch {
+      /* ignore */
+    }
+  };
+  const defineGetters = (proto, keys) => {
+    for (const key of keys) {
+      Object.defineProperty(proto, key, {
+        configurable: true,
+        enumerable: true,
+        get: makeNamedPerformanceGetter(win, key, () => values[key]),
+      });
+    }
+  };
+  const defineMethod = (proto, name, fn) => {
+    Object.defineProperty(proto, name, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: fn,
+    });
+    try {
+      win.__fpPerfFns = win.__fpPerfFns || [];
+      win.__fpPerfFns.push(fn);
+    } catch {
+      /* ignore */
+    }
+  };
+  const reorder = (proto, keys) => {
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(proto, key);
+      if (!desc?.configurable) continue;
+      delete proto[key];
+      Object.defineProperty(proto, key, desc);
+    }
+  };
+
+  const entryCtor = makeCtor("PerformanceEntry");
+  const entryProto = entryCtor.prototype;
+  defineTag(entryProto, "PerformanceEntry");
+  defineGetters(entryProto, ["name", "entryType", "startTime", "duration"]);
+  defineMethod(entryProto, "toJSON", function toJSON() {
+    return {
+      name: values.name,
+      entryType: values.entryType,
+      startTime: values.startTime,
+      duration: values.duration,
+    };
+  });
+  reorder(entryProto, ["name", "entryType", "startTime", "duration", "toJSON", "constructor"]);
+
+  const resourceCtor = makeCtor("PerformanceResourceTiming");
+  const resourceProto = resourceCtor.prototype;
+  Object.setPrototypeOf(resourceProto, entryProto);
+  defineTag(resourceProto, "PerformanceResourceTiming");
+  const resourceKeys = [
+    "initiatorType", "nextHopProtocol", "deliveryType", "workerStart", "redirectStart",
+    "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd", "connectStart",
+    "connectEnd", "secureConnectionStart", "requestStart", "responseStart", "responseEnd",
+    "transferSize", "encodedBodySize", "decodedBodySize", "serverTiming", "responseStatus",
+    "finalResponseHeadersStart", "firstInterimResponseStart",
+  ];
+  defineGetters(resourceProto, resourceKeys);
+  defineMethod(resourceProto, "toJSON", function toJSON() {
+    return { ...values };
+  });
+  for (const key of [
+    "workerRouterEvaluationStart", "workerCacheLookupStart", "workerMatchedSourceType",
+    "workerFinalSourceType", "renderBlockingStatus", "contentType", "contentEncoding",
+  ]) {
+    Object.defineProperty(resourceProto, key, {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, key, () => values[key]),
+    });
+  }
+  reorder(resourceProto, [
+    ...resourceKeys,
+    "toJSON",
+    "workerRouterEvaluationStart", "workerCacheLookupStart", "workerMatchedSourceType",
+    "workerFinalSourceType", "renderBlockingStatus", "contentType", "contentEncoding",
+    "constructor",
+  ]);
+
+  if (kind === "PerformanceResourceTiming") return Object.create(resourceProto);
+
+  const navigationCtor = makeCtor("PerformanceNavigationTiming");
+  const navigationProto = navigationCtor.prototype;
+  Object.setPrototypeOf(navigationProto, resourceProto);
+  defineTag(navigationProto, "PerformanceNavigationTiming");
+  const navigationKeys = [
+    "unloadEventStart", "unloadEventEnd", "domInteractive", "domContentLoadedEventStart",
+    "domContentLoadedEventEnd", "domComplete", "loadEventStart", "loadEventEnd", "type",
+    "redirectCount", "criticalCHRestart", "activationStart",
+  ];
+  defineGetters(navigationProto, navigationKeys);
+  defineMethod(navigationProto, "toJSON", function toJSON() {
+    return { ...values };
+  });
+  for (const key of ["confidence", "notRestoredReasons"]) {
+    Object.defineProperty(navigationProto, key, {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, key, () => values[key]),
+    });
+  }
+  reorder(navigationProto, [
+    ...navigationKeys,
+    "toJSON",
+    "confidence",
+    "constructor",
+    "notRestoredReasons",
+  ]);
+  return Object.create(navigationProto);
+}
+
 function installChromePerformanceTimeline(win, origin) {
   const perf = win.performance;
   if (!perf) return;
@@ -675,6 +807,9 @@ function installChromePerformanceTimeline(win, origin) {
   // [object PerformanceNavigationTiming] / [object PerformanceResourceTiming].
   // Plain {} was [object Object] (snap residual / body digest host brand leak).
   const brandEntry = (obj, tag) => {
+    if (tag === "PerformanceNavigationTiming" || tag === "PerformanceResourceTiming") {
+      return makePerformanceEntryObject(win, obj, tag);
+    }
     try {
       Object.defineProperty(obj, Symbol.toStringTag, {
         value: tag,
