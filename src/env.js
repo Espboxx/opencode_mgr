@@ -1746,40 +1746,91 @@ export function applyChromeFingerprint(win, opts = {}) {
 
   // js-reverse oracle (2026-07-14): current headed Chrome 150 exposes the
   // complete low/high-entropy User-Agent Client Hints surface.
-  const uaData = {
-    brands: Object.freeze([
-      { brand: "Not;A=Brand", version: "8" },
-      { brand: "Chromium", version: "150" },
-      { brand: "Google Chrome", version: "150" },
-    ]),
-    mobile: false,
-    platform: "Windows",
-    async getHighEntropyValues(hints = []) {
-      const out = {
-        brands: this.brands,
-        mobile: false,
-        platform: "Windows",
-        platformVersion: "19.0.0",
-        architecture: "x86",
-        bitness: "64",
-        formFactors: ["Desktop"],
-        model: "",
-        uaFullVersion: "150.0.7871.115",
-        fullVersionList: [
-          { brand: "Not;A=Brand", version: "8.0.0.0" },
-          { brand: "Chromium", version: "150.0.7871.115" },
-          { brand: "Google Chrome", version: "150.0.7871.115" },
-        ],
-        wow64: false,
-      };
-      const filtered = { brands: out.brands, mobile: out.mobile, platform: out.platform };
-      for (const h of hints) if (h in out) filtered[h] = out[h];
-      return filtered;
-    },
-    toJSON() {
-      return { brands: this.brands, mobile: this.mobile, platform: this.platform };
-    },
+  const uaBrands = Object.freeze([
+    { brand: "Not;A=Brand", version: "8" },
+    { brand: "Chromium", version: "150" },
+    { brand: "Google Chrome", version: "150" },
+  ]);
+  function NavigatorUAData() {}
+  try {
+    Object.defineProperty(NavigatorUAData.prototype, Symbol.toStringTag, {
+      configurable: true,
+      value: "NavigatorUAData",
+    });
+  } catch {
+    /* ignore */
+  }
+  const uaGetter = (key, value) => {
+    const getter = {
+      ["get " + key]: function () {
+        return value;
+      },
+    }["get " + key];
+    try {
+      Object.defineProperty(getter, "name", { value: "get " + key, configurable: true });
+    } catch {
+      /* ignore */
+    }
+    return getter;
   };
+  for (const [key, value] of [
+    ["brands", uaBrands],
+    ["mobile", false],
+    ["platform", "Windows"],
+  ]) {
+    try {
+      Object.defineProperty(NavigatorUAData.prototype, key, {
+        configurable: true,
+        enumerable: true,
+        get: uaGetter(key, value),
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+  async function getHighEntropyValues(hints = []) {
+    const out = {
+      brands: this.brands,
+      mobile: false,
+      platform: "Windows",
+      platformVersion: "19.0.0",
+      architecture: "x86",
+      bitness: "64",
+      formFactors: ["Desktop"],
+      model: "",
+      uaFullVersion: "150.0.7871.115",
+      fullVersionList: [
+        { brand: "Not;A=Brand", version: "8.0.0.0" },
+        { brand: "Chromium", version: "150.0.7871.115" },
+        { brand: "Google Chrome", version: "150.0.7871.115" },
+      ],
+      wow64: false,
+    };
+    const filtered = { brands: out.brands, mobile: out.mobile, platform: out.platform };
+    for (const h of hints) if (h in out) filtered[h] = out[h];
+    return filtered;
+  }
+  function toJSON() {
+    return { brands: this.brands, mobile: this.mobile, platform: this.platform };
+  }
+  Object.defineProperty(NavigatorUAData.prototype, "getHighEntropyValues", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: getHighEntropyValues,
+  });
+  Object.defineProperty(NavigatorUAData.prototype, "toJSON", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: toJSON,
+  });
+  const uaData = new NavigatorUAData();
+  try {
+    win.NavigatorUAData = NavigatorUAData;
+  } catch {
+    /* ignore */
+  }
   defineNav(win, "userAgentData", () => uaData);
 
   // snap_all_ops (2026-07-14): chrome String(connection) →
