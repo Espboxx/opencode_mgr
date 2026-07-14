@@ -65,11 +65,11 @@ export const WINDOW_METRICS = {
   scrollY: 0,
 };
 
-// js-reverse oracle (2026-07-14): current headed Chrome 150 reports
-// deviceMemory=32, hardwareConcurrency=16, and maxTouchPoints=10.
+// js-reverse oracle (2026-07-14): current headed Chrome 150 snapshot reports
+// deviceMemory=8, hardwareConcurrency=16, and maxTouchPoints=10.
 export const NAV_HARDWARE = {
   hardwareConcurrency: 16,
-  deviceMemory: 32,
+  deviceMemory: 8,
   maxTouchPoints: 10,
 };
 
