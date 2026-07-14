@@ -182,6 +182,12 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
       `performance.${key} must exist on the prototype`
     );
   }
+  assert.deepEqual(Object.getOwnPropertyNames(child.performance.memory), []);
+  assert.deepEqual(Object.getOwnPropertyNames(child.performance.timing), []);
+  assert.deepEqual(Object.getOwnPropertyNames(child.performance.navigation), []);
+  assert.equal(child.performance.eventCounts.size, 36);
+  assert.equal(child.performance.interactionCount, 0);
+  assert.equal(child.performance.onresourcetimingbufferfull, null);
   const nowValues = Array.from({ length: 20 }, () => child.performance.now());
   for (const value of [child.performance.timeOrigin, ...nowValues]) {
     assert.ok(

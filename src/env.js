@@ -373,6 +373,120 @@ export const PERFORMANCE_MEMORY = {
  * @param {object} win
  * @param {number} origin wall-clock timeOrigin (ms)
  */
+function makeNamedPerformanceGetter(win, key, getter) {
+  const fn = {
+    ["get " + key]: function () {
+      return getter.call(this);
+    },
+  }["get " + key];
+  try {
+    Object.defineProperty(fn, "name", {
+      value: "get " + key,
+      configurable: true,
+    });
+  } catch {
+    /* ignore */
+  }
+  try {
+    win.__fpPerfGetters = win.__fpPerfGetters || [];
+    win.__fpPerfGetters.push(fn);
+  } catch {
+    /* ignore */
+  }
+  return fn;
+}
+
+function makePerformancePrototypeObject(win, ctorName, tag, getters = {}, methods = {}) {
+  const Ctor = { [ctorName]: function () {} }[ctorName];
+  const proto = Ctor.prototype;
+  try {
+    Object.defineProperty(proto, Symbol.toStringTag, {
+      value: tag,
+      configurable: true,
+    });
+  } catch {
+    /* ignore */
+  }
+  for (const [key, getter] of Object.entries(getters)) {
+    Object.defineProperty(proto, key, {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, key, getter),
+    });
+  }
+  for (const [key, method] of Object.entries(methods)) {
+    Object.defineProperty(proto, key, {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: method,
+    });
+    try {
+      win.__fpPerfFns = win.__fpPerfFns || [];
+      win.__fpPerfFns.push(method);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    win.__fpPerfCtors = win.__fpPerfCtors || [];
+    win.__fpPerfCtors.push(Ctor);
+  } catch {
+    /* ignore */
+  }
+  return Object.create(proto);
+}
+
+function makePerformanceMemoryInfo(win, values = PERFORMANCE_MEMORY) {
+  const proto = {};
+  for (const [key, value] of Object.entries(values)) {
+    Object.defineProperty(proto, key, {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, key, () => value),
+    });
+  }
+  try {
+    Object.defineProperty(proto, Symbol.toStringTag, {
+      value: "MemoryInfo",
+      configurable: true,
+    });
+  } catch {
+    /* ignore */
+  }
+  return Object.create(proto);
+}
+
+function makePerformanceEventCounts(win) {
+  const names = [
+    "pointerdown", "touchend", "input", "keydown", "mouseleave", "mouseenter",
+    "drop", "beforeinput", "pointerenter", "dragend", "pointercancel",
+    "compositionupdate", "mousedown", "dragleave", "dragover", "mouseup",
+    "pointerover", "lostpointercapture", "mouseover", "gotpointercapture",
+    "dblclick", "keyup", "keypress", "pointerup", "compositionstart", "auxclick",
+    "dragstart", "touchstart", "compositionend", "pointerout", "dragenter",
+    "touchcancel", "click", "contextmenu", "mouseout", "pointerleave",
+  ];
+  const counts = new Map(names.map((name) => [name, 0]));
+  const eventCounts = makePerformancePrototypeObject(
+    win,
+    "EventCounts",
+    "EventCounts",
+    { size: () => counts.size },
+    {
+      entries: function entries() { return counts.entries(); },
+      forEach: function forEach(callback, thisArg) {
+        counts.forEach((value, key) => callback.call(thisArg, value, key, eventCounts));
+      },
+      get: function get(type) { return counts.get(String(type)); },
+      has: function has(type) { return counts.has(String(type)); },
+      keys: function keys() { return counts.keys(); },
+      values: function values() { return counts.values(); },
+    }
+  );
+  return eventCounts;
+}
+
 function installChromePerformanceTimeline(win, origin) {
   const perf = win.performance;
   if (!perf) return;
@@ -407,7 +521,7 @@ function installChromePerformanceTimeline(win, origin) {
 
   if (!perf.timing) {
     try {
-      const timingObj = {
+      const timingValues = {
         navigationStart: navStart,
         unloadEventStart: navStart + unloadEventRel,
         unloadEventEnd: navStart + unloadEventRel,
@@ -429,18 +543,16 @@ function installChromePerformanceTimeline(win, origin) {
         domComplete: navStart + domCompleteRel,
         loadEventStart: navStart + loadEventStartRel,
         loadEventEnd: navStart + loadEventEndRel,
-        toJSON() {
-          return { ...this };
-        },
       };
-      try {
-        Object.defineProperty(timingObj, Symbol.toStringTag, {
-          value: "PerformanceTiming",
-          configurable: true,
-        });
-      } catch {
-        /* ignore */
-      }
+      const timingObj = makePerformancePrototypeObject(
+        win,
+        "PerformanceTiming",
+        "PerformanceTiming",
+        Object.fromEntries(Object.entries(timingValues).map(([key, value]) => [key, () => value])),
+        {
+          toJSON: function toJSON() { return { ...timingValues }; },
+        }
+      );
       definePerf("timing", {
         configurable: true,
         enumerable: true,
@@ -453,24 +565,31 @@ function installChromePerformanceTimeline(win, origin) {
 
   if (!perf.navigation) {
     try {
-      const navObj = {
-        type: 0,
-        redirectCount: 0,
+      const navValues = { type: 0, redirectCount: 0 };
+      const navObj = makePerformancePrototypeObject(
+        win,
+        "PerformanceNavigation",
+        "PerformanceNavigation",
+        {
+          type: () => navValues.type,
+          redirectCount: () => navValues.redirectCount,
+        },
+        {
+          toJSON: function toJSON() { return { ...navValues }; },
+        }
+      );
+      for (const [key, value] of Object.entries({
         TYPE_NAVIGATE: 0,
         TYPE_RELOAD: 1,
         TYPE_BACK_FORWARD: 2,
         TYPE_RESERVED: 255,
-        toJSON() {
-          return { type: 0, redirectCount: 0 };
-        },
-      };
-      try {
-        Object.defineProperty(navObj, Symbol.toStringTag, {
-          value: "PerformanceNavigation",
-          configurable: true,
+      })) {
+        Object.defineProperty(Object.getPrototypeOf(navObj), key, {
+          configurable: false,
+          enumerable: true,
+          writable: false,
+          value,
         });
-      } catch {
-        /* ignore */
       }
       definePerf("navigation", {
         configurable: true,
@@ -480,6 +599,41 @@ function installChromePerformanceTimeline(win, origin) {
     } catch {
       /* ignore */
     }
+  }
+
+  if (!Object.getOwnPropertyDescriptor(perfProto, "onresourcetimingbufferfull")) {
+    let onResourceTimingBufferFull = null;
+    try {
+      Object.defineProperty(perfProto, "onresourcetimingbufferfull", {
+        configurable: true,
+        enumerable: true,
+        get: makeNamedPerformanceGetter(
+          win,
+          "onresourcetimingbufferfull",
+          () => onResourceTimingBufferFull
+        ),
+        set(value) {
+          onResourceTimingBufferFull = typeof value === "function" ? value : null;
+        },
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+  if (!Object.getOwnPropertyDescriptor(perfProto, "eventCounts")) {
+    const eventCounts = makePerformanceEventCounts(win);
+    definePerf("eventCounts", {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, "eventCounts", () => eventCounts),
+    });
+  }
+  if (!Object.getOwnPropertyDescriptor(perfProto, "interactionCount")) {
+    definePerf("interactionCount", {
+      configurable: true,
+      enumerable: true,
+      get: makeNamedPerformanceGetter(win, "interactionCount", () => 0),
+    });
   }
 
   const entries = [];
@@ -1817,6 +1971,7 @@ export function applyChromeFingerprint(win, opts = {}) {
   } catch {
     /* ignore */
   }
+
   const uaGetter = (key, value) => {
     const getter = {
       ["get " + key]: function () {
@@ -2258,15 +2413,7 @@ export function applyChromeFingerprint(win, opts = {}) {
       }
     };
     try {
-      const mem = { ...PERFORMANCE_MEMORY };
-      try {
-        Object.defineProperty(mem, Symbol.toStringTag, {
-          value: "MemoryInfo",
-          configurable: true,
-        });
-      } catch {
-        /* ignore */
-      }
+      const mem = makePerformanceMemoryInfo(win, PERFORMANCE_MEMORY);
       if (!definePerf("memory", {
         configurable: true,
         enumerable: true,
@@ -3932,15 +4079,7 @@ function sealIframeChildRealm(parentWin, cw) {
     const cproto = cperf && (Object.getPrototypeOf(cperf) || cperf);
     if (cperf && cproto) {
       const corigin = Number(cperf.timeOrigin) || Date.now();
-      const cmem = { ...PERFORMANCE_MEMORY };
-      try {
-        Object.defineProperty(cmem, Symbol.toStringTag, {
-          value: "MemoryInfo",
-          configurable: true,
-        });
-      } catch {
-        /* ignore */
-      }
+      const cmem = makePerformanceMemoryInfo(cw, PERFORMANCE_MEMORY);
       Object.defineProperty(cproto, "memory", {
         configurable: true,
         enumerable: true,
@@ -7484,6 +7623,16 @@ export function spoofNativeToString(win) {
       if (win.performance?.now) mark(win.performance.now, "now");
       if (Array.isArray(win.__fpPerfFns)) {
         for (const fn of win.__fpPerfFns) {
+          if (typeof fn === "function" && fn.name) mark(fn, fn.name);
+        }
+      }
+      if (Array.isArray(win.__fpPerfGetters)) {
+        for (const fn of win.__fpPerfGetters) {
+          if (typeof fn === "function" && fn.name) mark(fn, fn.name);
+        }
+      }
+      if (Array.isArray(win.__fpPerfCtors)) {
+        for (const fn of win.__fpPerfCtors) {
           if (typeof fn === "function" && fn.name) mark(fn, fn.name);
         }
       }
