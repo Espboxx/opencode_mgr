@@ -16,7 +16,7 @@ import {
 test('env.js exports substantial Chrome fingerprint tables', () => {
   assert.ok(SYSTEM_FONTS.length >= 40, 'fonts table large');
   assert.ok(MEDIA_QUERIES.length >= 15, 'media queries large');
-  assert.ok(CHROME_UA.includes('Chrome/131'));
+  assert.ok(CHROME_UA.includes('Chrome/150'));
   assert.equal(RPC.email, 'MI613e');
   assert.equal(RPC.password, 'B4hajb');
   assert.ok(OPENAUTH.googleClientId.includes('apps.googleusercontent.com'));
