@@ -1493,10 +1493,9 @@ export function applyChromeFingerprint(win, opts = {}) {
   defineNav(win, "appVersion", () => "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
   defineNav(win, "platform", () => PLATFORM);
   defineNav(win, "vendor", () => "Google Inc.");
-  // first_snap_ab chrome TL: languages.length=1 (not ["zh-CN","zh"]).
-  // language string still zh-CN; only the array length is consumed in snap.
+  // Current headed Chrome oracle exposes both zh-CN and zh.
   defineNav(win, "language", () => "zh-CN");
-  defineNav(win, "languages", () => Object.freeze(["zh-CN"]));
+  defineNav(win, "languages", () => Object.freeze(["zh-CN", "zh"]));
   defineNav(win, "webdriver", () => false);
   defineNav(win, "hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency);
   defineNav(win, "deviceMemory", () => NAV_HARDWARE.deviceMemory);
@@ -3463,8 +3462,7 @@ function sealIframeChildRealm(parentWin, cw) {
     ["platform", () => PLATFORM],
     ["vendor", () => "Google Inc."],
     ["language", () => "zh-CN"],
-    // first_snap_ab chrome TL: length=1
-    ["languages", () => Object.freeze(["zh-CN"])],
+    ["languages", () => Object.freeze(["zh-CN", "zh"])],
     ["webdriver", () => false],
     ["hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency],
     ["deviceMemory", () => NAV_HARDWARE.deviceMemory],
