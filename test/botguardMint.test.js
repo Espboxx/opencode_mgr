@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createPublicKey } from 'node:crypto';
 import { readFileSync, existsSync } from 'node:fs';
 import {
   extractBotguardPack,
@@ -134,8 +135,22 @@ test('buildMi613eParams embeds email and bg token', () => {
   // Chrome-like locale / empty checkConnection
   assert.equal(p[21], 'CN');
   assert.deepEqual(p[23], ['', '', 0]);
-  // device proof regenerated (65-byte base64)
+  // device proof is a valid uncompressed P-256 public point (65-byte base64)
   assert.ok(typeof p[37][4] === 'string' && p[37][4].length >= 80);
+  const point = Buffer.from(p[37][4], 'base64');
+  assert.equal(point.length, 65);
+  assert.equal(point[0], 4);
+  const spkiPrefix = Buffer.from(
+    '3059301306072a8648ce3d020106082a8648ce3d030107034200',
+    'hex'
+  );
+  assert.doesNotThrow(() =>
+    createPublicKey({
+      key: Buffer.concat([spkiPrefix, point]),
+      type: 'spki',
+      format: 'der',
+    })
+  );
 });
 
 test('buildMi613eParams equals live when inputs match', () => {

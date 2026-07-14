@@ -7,6 +7,7 @@
  * (src/fixtures/*_inner.json) so nested OAuth session blobs match Google's shape.
  */
 import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -166,6 +167,21 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Chrome sends an uncompressed P-256 public point in p37[4]. A random 65-byte
+ * blob has the right length but is almost never a valid curve point and is
+ * rejected by MI as gf.uicd.
+ */
+function generateDeviceProof() {
+  const { publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  const point = spki.subarray(-65);
+  if (point.length !== 65 || point[0] !== 4) {
+    throw new Error('unexpected P-256 public key encoding');
+  }
+  return point.toString('base64');
+}
+
+/**
  * Deep-walk and replace session fields in a captured payload template.
  * Bare UUIDs (not only under key "state"/"nonce") must be remapped — live
  * payloads put OAuth state at p37[3][5][14] without a key wrapper.
@@ -270,12 +286,7 @@ export function buildMi613eParams({
     // p37[4] is session device proof (65-byte btoa EC-like blob). Prefer
     // caller-provided; else synthesize fresh random (stale fixture is worse).
     if (deviceProof) p[37][4] = deviceProof;
-    else {
-      const buf = Buffer.alloc(65);
-      buf[0] = 4;
-      for (let i = 1; i < 65; i++) buf[i] = (Math.random() * 256) | 0;
-      p[37][4] = buf.toString('base64');
-    }
+    else p[37][4] = generateDeviceProof();
   }
   patchSessionFields(p, wiz, {
     email,
