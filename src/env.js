@@ -360,8 +360,8 @@ export const PERFORMANCE_MEMORY = {
  *
  * chrome-devtools + jsdom_perf_nav_probe (mint reverse):
  * BG calls getEntriesByType('navigation') exactly once during cold mint.
- * Prior stub used duration=1100 / transferSize=45k — live identifier page is
- * ~18s / transferSize≈177k / decodedBodySize≈1.25MB (h2). Align to that shape.
+ * A fresh headed Chrome identifier page at the BotGuard submit point is
+ * ~1.76s / transferSize≈176k / decodedBodySize≈1.25MB (h2).
  *
  * @param {object} win
  * @param {number} origin wall-clock timeOrigin (ms)
@@ -372,21 +372,21 @@ function installChromePerformanceTimeline(win, origin) {
   // Live chrome-devtools PerformanceNavigationTiming on accounts identifier
   // (ms relative to timeOrigin). Cold path_c uses type "navigate".
   const navStart = origin;
-  const fetchStartRel = 1.3;
-  const connectStartRel = 2.1;
-  const connectEndRel = 1702.6;
-  const requestStartRel = 1702.7;
-  const responseStartRel = 2055.7;
-  const responseEndRel = 3228.3;
-  const unloadEventRel = 2074.8;
-  const domInteractiveRel = 3234.1;
-  const domContentLoadedRel = 13204.4;
-  const domCompleteRel = 18406.9;
-  const loadEventStartRel = 18407.3;
-  const loadEventEndRel = 18407.5;
-  const transferSize = 177321;
-  const encodedBodySize = 177021;
-  const decodedBodySize = 1252071;
+  const fetchStartRel = 2.8;
+  const connectStartRel = 2.8;
+  const connectEndRel = 2.8;
+  const requestStartRel = 8.8;
+  const responseStartRel = 178.4;
+  const responseEndRel = 1281.5;
+  const unloadEventRel = 183.0;
+  const domInteractiveRel = 1289.4;
+  const domContentLoadedRel = 1297.8;
+  const domCompleteRel = 1757.1;
+  const loadEventStartRel = 1758.3;
+  const loadEventEndRel = 1758.5;
+  const transferSize = 176560;
+  const encodedBodySize = 176260;
+  const decodedBodySize = 1252229;
 
   if (!perf.timing) {
     try {
