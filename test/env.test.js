@@ -59,6 +59,10 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   );
   assert.ok(Array.isArray(window.navigator.userAgentData.brands));
   assert.equal(typeof window.navigator.userAgentData.getHighEntropyValues, 'function');
+  const audio = new window.AudioContext();
+  assert.equal(audio.baseLatency, 0.01);
+  assert.equal(audio.outputLatency, 0);
+  await audio.close?.();
   const hdr = buildGoogleXhrHeaders({ dsh: 'S1:2', cookie: 'a=1' });
   assert.ok(hdr['x-goog-ext-278367001-jspb']);
   assert.ok(hdr['x-goog-ext-391502476-jspb'].includes('S1:2'));

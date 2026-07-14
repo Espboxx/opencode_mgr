@@ -2666,6 +2666,24 @@ export function applyChromeFingerprint(win, opts = {}) {
     if (RealAC) {
       win.AudioContext = RealAC;
       win.webkitAudioContext = RealAC;
+      try {
+        const audioProto = RealAC.prototype;
+        for (const [key, value] of [
+          ["baseLatency", 0.01],
+          ["outputLatency", 0],
+        ]) {
+          const desc = Object.getOwnPropertyDescriptor(audioProto, key);
+          if (!desc || desc.configurable) {
+            Object.defineProperty(audioProto, key, {
+              configurable: true,
+              enumerable: true,
+              get: () => value,
+            });
+          }
+        }
+      } catch {
+        /* optional audio surface */
+      }
     } else {
       const FakeAC = function AudioContext() {
         this.sampleRate = 48000;
