@@ -132,7 +132,7 @@ test('buildMi613eParams embeds email and bg token', () => {
   assert.ok(s.includes('ANgoxcTEST'));
   // bare state slot p37[3][5][14] must be session state (not fixture UUID)
   assert.equal(p[37][3][5][14], wiz.state);
-  assert.deepEqual(p[37][3][5].slice(-2), [null, wiz.redirect_uri]);
+  assert.deepEqual(p[37][3][5].slice(-2), [null, [null, wiz.redirect_uri]]);
   // Chrome-like locale / empty checkConnection
   assert.equal(p[21], 'CN');
   assert.deepEqual(p[23], ['', '', 0]);

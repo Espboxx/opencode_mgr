@@ -308,18 +308,21 @@ export function buildMi613eParams({
       if (Array.isArray(pair) && pair[0] === 'state') pair[1] = wiz.state;
     }
   }
-  // Current Chrome appends an unkeyed null + redirect URI after the OAuth
-  // session slots. Without these two slots MI returns gf.uicd for jsdom mint;
-  // with them the same token reaches the generic payload validator.
+  // Current Chrome appends an unkeyed null plus a nested [null, redirect_uri]
+  // after the OAuth session slots. Without this exact shape MI returns gf.uicd;
+  // a flat redirect string only reaches the generic payload validator.
   const sessionSlots = p[37]?.[3]?.[5];
   if (
     wiz.redirect_uri &&
     Array.isArray(sessionSlots) &&
     !(sessionSlots.length >= 2 &&
       sessionSlots[sessionSlots.length - 2] === null &&
-      sessionSlots[sessionSlots.length - 1] === wiz.redirect_uri)
+      Array.isArray(sessionSlots[sessionSlots.length - 1]) &&
+      sessionSlots[sessionSlots.length - 1].length === 2 &&
+      sessionSlots[sessionSlots.length - 1][0] === null &&
+      sessionSlots[sessionSlots.length - 1][1] === wiz.redirect_uri)
   ) {
-    sessionSlots.push(null, wiz.redirect_uri);
+    sessionSlots.push(null, [null, wiz.redirect_uri]);
   }
   return p;
 }
