@@ -23,6 +23,8 @@ import {
   extractBotguardPack,
   extractWizContext,
   mintBotguardToken,
+  rankBgTokenCandidates,
+  decodeR52,
 } from './botguardMint.js';
 import { OPENAUTH, RPC } from './env.js';
 
@@ -122,11 +124,18 @@ export async function mintAcceptedBgToken({
         )?.slice(0, 400)
     );
   }
+  const rawCands = Array.isArray(mint.tokenCandidates)
+    ? mint.tokenCandidates
+    : [mint.token];
+  const ranked =
+    Array.isArray(mint.rankedCandidates) && mint.rankedCandidates.length
+      ? mint.rankedCandidates
+      : rankBgTokenCandidates(rawCands, Number(process.env.OPENCODE_MINT_CANDIDATE_LIMIT || 8));
+  const best = ranked[0]?.token || mint.token;
   return {
-    token: mint.token,
-    tokenCandidates: Array.isArray(mint.tokenCandidates)
-      ? mint.tokenCandidates
-      : [mint.token],
+    token: best,
+    tokenCandidates: ranked.map((x) => x.token),
+    rankedCandidates: ranked,
     engine: 'jsdom',
     bang: true,
     meta:
@@ -655,17 +664,35 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         interpreter: bgPack.interpreter,
       });
       mint1Token = mint1.token;
+      const candLimit = Math.max(
+        1,
+        Number(process.env.OPENCODE_MI_CANDIDATES || 6)
+      );
+      const ranked =
+        Array.isArray(mint1.rankedCandidates) && mint1.rankedCandidates.length
+          ? mint1.rankedCandidates.slice(0, candLimit)
+          : rankBgTokenCandidates(
+              mint1.tokenCandidates || [mint1.token],
+              candLimit
+            );
       meta.mint = {
         engine: mint1.engine,
         bang: mint1.bang,
         len: mint1.token.length,
         try: mt,
+        candidates: ranked.map((c) => ({
+          score: c.score,
+          prev: c.r52?.prev,
+          bodyLen: c.r52?.bodyLen,
+          len: c.token.length,
+        })),
         detail: mint1.meta,
       };
       meta.hops.push({
         step: 'mint1',
         engine: mint1.engine,
         len: mint1.token.length,
+        candidates: ranked.length,
         try: mt,
       });
 
@@ -673,12 +700,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       // Natural accepted captures req56/req44 match the legacy fixture exactly:
       // p37 session pairs contain app_domain (14 pairs). The current fixture
       // omits that pair and consistently yields gf.uicd on this path.
-      const miParams = buildMi613eParams({
-        email: account.email,
-        bgToken: mint1Token,
-        wiz,
-        templateName: 'legacy',
-      });
+      // Multi-candidate MI: same session jar/wiz, try ranked bang tokens before
+      // re-opening a full OAuth identifier session (cheap vs mintTries reopen).
       const miUrl = batchUrl({
         rpcids: RPC.email,
         sourcePath: RPC.sourceIdentifier,
@@ -687,46 +710,67 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         dsh: wiz.dsh,
         hl: 'zh-CN',
       });
-      const miBody = batchBody(RPC.email, miParams, wiz.at);
-      r = await googleBatch(tryJar, {
-        url: miUrl,
-        dsh: wiz.dsh,
-        body: miBody,
-        referer: pageUrl,
-      });
-      miText = await r.text();
-      meta.miStatus = r.status;
-      miAccept = assertMiAcceptsToken(miText);
-      miParsed = parseWrbFr(miText, RPC.email);
-      lastUicd = miAccept.uicd;
-      miAttempts.push({
-        try: mt,
-        status: r.status,
-        TL: !!miAccept.tlValue,
-        uicd: miAccept.uicd,
-        firstAuth: miAccept.firstAuth,
-        tokLen: mint1Token?.length,
-      });
-      meta.hops.push({
-        step: 'MI613e',
-        status: r.status,
-        try: mt,
-        TL: !!miAccept.tlValue,
-        uicd: miAccept.uicd,
-      });
-      if (miParsed && !miParsed.empty && miAccept.tlValue) {
-        TL = miAccept.tlValue;
-        // Keep the successful session jar for B4hajb/callback (do not re-mint on a
-        // different cookie set — jar promote lost session edges in dual-login).
-        sessionJar = tryJar;
-        try {
-          jar.m.clear();
-          for (const [k, v] of tryJar.m.entries()) jar.m.set(k, v);
-        } catch {
-          /* best-effort mirror into outer jar */
+      let gotTl = false;
+      for (let ci = 0; ci < ranked.length; ci++) {
+        const cand = ranked[ci];
+        mint1Token = cand.token;
+        const miParams = buildMi613eParams({
+          email: account.email,
+          bgToken: mint1Token,
+          wiz,
+          templateName: 'legacy',
+        });
+        const miBody = batchBody(RPC.email, miParams, wiz.at);
+        r = await googleBatch(tryJar, {
+          url: miUrl,
+          dsh: wiz.dsh,
+          body: miBody,
+          referer: pageUrl,
+        });
+        miText = await r.text();
+        meta.miStatus = r.status;
+        miAccept = assertMiAcceptsToken(miText);
+        miParsed = parseWrbFr(miText, RPC.email);
+        lastUicd = miAccept.uicd;
+        miAttempts.push({
+          try: mt,
+          cand: ci,
+          status: r.status,
+          TL: !!miAccept.tlValue,
+          uicd: miAccept.uicd,
+          firstAuth: miAccept.firstAuth,
+          tokLen: mint1Token?.length,
+          prev: cand.r52?.prev ?? decodeR52(mint1Token)?.prev,
+          bodyLen: cand.r52?.bodyLen,
+          score: cand.score,
+        });
+        meta.hops.push({
+          step: 'MI613e',
+          status: r.status,
+          try: mt,
+          cand: ci,
+          TL: !!miAccept.tlValue,
+          uicd: miAccept.uicd,
+          prev: cand.r52?.prev,
+        });
+        if (miParsed && !miParsed.empty && miAccept.tlValue) {
+          TL = miAccept.tlValue;
+          gotTl = true;
+          // Keep the successful session jar for B4hajb/callback (do not re-mint on a
+          // different cookie set — jar promote lost session edges in dual-login).
+          sessionJar = tryJar;
+          try {
+            jar.m.clear();
+            for (const [k, v] of tryJar.m.entries()) jar.m.set(k, v);
+          } catch {
+            /* best-effort mirror into outer jar */
+          }
+          break;
         }
-        break;
+        // Stop burning candidates on hard rejects that look session-level
+        if (r.status >= 400 && r.status !== 200) break;
       }
+      if (gotTl) break;
     }
     meta.miAttempts = miAttempts;
     if (!miParsed || miParsed.empty) {

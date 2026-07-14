@@ -96,25 +96,32 @@ export function extractBotguardPack(html) {
       // TL baseline is pOa. AOa still highest if present (once-TL lucky pack).
       // mint_accept_once residual: unknown prefixes like "BODE" (rank was 20)
       // could beat short pOa via programLen — demote unknowns to 0.
+      // Live 2026-07-15 identifier packs are oOa-prefixed (~36.8k) only —
+      // demoting oOa to rank 5 forced fallbacks / wrong selection when pOa/AOa
+      // vanished. Chrome natural MI still TL on oOa (mcp_req260 / mcp_mi_68).
       if (p.startsWith('AOa')) return 100;
       if (p.startsWith('pOa')) return 96;
+      if (p.startsWith('oOa')) return 94;
       if (p.startsWith('EOa')) return 90;
       if (p.startsWith('uOa')) return 70;
       if (p.startsWith('vOY') || p.startsWith('vOa')) return 40;
-      if (p.startsWith('oOa')) return 5;
-      if (p.startsWith('ZOV') || p.startsWith('ZOVx') || p.startsWith('ZOVC')) return 1;
+      // ZOV* packs observed as chrome-cold mint failures (nLog empty) and
+      // marker 004c uicd — keep rank 0 so size-only sort cannot promote them
+      // over a sole live oOa when preferred pool is empty.
+      if (p.startsWith('ZOV') || p.startsWith('ZOVx') || p.startsWith('ZOVC')) return 0;
       return 0;
     };
     // Prefer ds:3/ds:4 (identifier / accountchooser live packs) over ds:0-2
     const keyRank = (k) =>
       k === 'ds:3' ? 30 : k === 'ds:4' ? 28 : k === 'ds:2' ? 10 : 0;
-    // path_c TL baseline is pOa (~36k). Prefer pOa/AOa only when available —
-    // mint_accept_midblock residual: EOa/dOPZ packs mint AAAA but stay uicd.
-    // Unknown prefixes (kORk/BODE/dOPZ) and EOa are fallbacks only if no pOa/AOa.
+    // path_c TL baseline was pOa (~36k). Current live identifier is oOa only.
+    // Prefer pOa/AOa/oOa; EOa and unknowns are fallbacks.
     const preferred = candidates.filter(
       (c) =>
         typeof c.program === 'string' &&
-        (c.program.startsWith('pOa') || c.program.startsWith('AOa'))
+        (c.program.startsWith('pOa') ||
+          c.program.startsWith('AOa') ||
+          c.program.startsWith('oOa'))
     );
     const known = candidates.filter((c) => prefixRank(c.program) > 0);
     const pool = preferred.length
@@ -286,9 +293,9 @@ function tokenResult(label, via, tok) {
 
 /**
  * Decode first 0x52 attestation field (path_c residual metric).
- * Chrome TL compact: next≈34–47, bodyLen≈28–36 after marker 6801077e004b.
+ * Chrome natural TL (2026-07-15): prev≈43, next≈36, bodyLen≈30 after 6801077e004b.
  */
-function decodeR52(tok) {
+export function decodeR52(tok) {
   if (!tok?.startsWith('!')) return null;
   try {
     let b = tok.slice(1).replace(/-/g, '+').replace(/_/g, '/');
@@ -313,6 +320,94 @@ function decodeR52(tok) {
   return null;
 }
 
+/** chrome_mi_natural_89 TL targets (lower score = better). */
+const BG_LEN_TARGET = () => Number(process.env.BOTGUARD_LEN_TARGET || 1750);
+const BG_BODY_TARGET = () => Number(process.env.BOTGUARD_R52_BODY_TARGET || 30);
+const BG_NEXT_TARGET = () => Number(process.env.BOTGUARD_R52_NEXT_TARGET || 36);
+const BG_PREV_TARGET = () => Number(process.env.BOTGUARD_R52_PREV_TARGET || 43);
+
+/**
+ * Score a bang token for chrome-like MI acceptance (lower is better).
+ * @param {string} tok
+ * @returns {number}
+ */
+export function scoreBgToken(tok) {
+  const full = String(tok ?? '');
+  const r = decodeR52(full);
+  const len = full.length;
+  const dist = Math.abs(len - BG_LEN_TARGET());
+  const aaaaBonus = full.includes('AAAA') ? -40 : 30;
+  const shortPenalty = len < 1200 ? 200 : 0;
+  let r52Score = 0;
+  if (r) {
+    if (r.marker === '6801077e004b') r52Score -= 20;
+    else r52Score += 40;
+    const bl = r.bodyLen ?? 0;
+    // chrome natural body≈30; thrash snaps collapse to 3–10 and always uicd
+    if (bl >= 16 && bl <= 48) r52Score += Math.abs(bl - BG_BODY_TARGET()) * 3;
+    else if (bl >= 12 && bl < 16) r52Score += 25 + Math.abs(bl - BG_BODY_TARGET()) * 3;
+    else if (bl > 0 && bl < 12) r52Score += 120;
+    else if (bl > 48 && bl <= 80) r52Score += 40;
+    else if (bl > 80) r52Score += 160;
+    r52Score += Math.abs((r.next ?? 0) - BG_NEXT_TARGET()) * 2;
+    if (r.hasAAAA) r52Score -= 15;
+    if (r.prev != null) {
+      // chrome natural TL prev 36–44; pad-trim TL hit was prev=48
+      if (r.prev >= 36 && r.prev <= 44) r52Score -= 40;
+      else if (r.prev > 44 && r.prev <= 52) r52Score -= 10;
+      else if (r.prev >= 24 && r.prev < 36) r52Score -= 15;
+      else if (r.prev > 52 && r.prev <= 60) r52Score += 20;
+      else if (r.prev > 60 && r.prev <= 70) r52Score += 45;
+      else r52Score += 80 + Math.abs(r.prev - BG_PREV_TARGET());
+    }
+  } else {
+    r52Score += 60;
+  }
+  return dist + shortPenalty + aaaaBonus + r52Score;
+}
+
+/**
+ * Rank bang tokens for multi-candidate MI (best first).
+ * @param {string[]} tokens
+ * @param {number} [limit]
+ * @returns {{ token: string, score: number, r52: object|null }[]}
+ */
+export function rankBgTokenCandidates(tokens, limit = 8) {
+  const seen = new Set();
+  const rows = [];
+  for (const t of tokens || []) {
+    if (typeof t !== 'string' || !t.startsWith('!') || seen.has(t)) continue;
+    if (t.length < 800 || t.length > 6000) continue;
+    const r52 = decodeR52(t);
+    // Drop thrash snaps (body collapsed) — multi_mi 6×same prev body 6–10 all uicd
+    if (r52 && (r52.bodyLen < 12 || r52.bodyLen > 80)) continue;
+    seen.add(t);
+    rows.push({ token: t, score: scoreBgToken(t), r52 });
+  }
+  // If everything thrash-filtered, fall back to raw ranking so mint still returns
+  if (!rows.length) {
+    for (const t of tokens || []) {
+      if (typeof t !== 'string' || !t.startsWith('!') || seen.has(t)) continue;
+      if (t.length < 800 || t.length > 6000) continue;
+      seen.add(t);
+      rows.push({ token: t, score: scoreBgToken(t), r52: decodeR52(t) });
+    }
+  }
+  rows.sort((a, b) => a.score - b.score);
+  // Dedupe near-identical prev/body so MI does not burn 6 thrash clones
+  const out = [];
+  const sig = new Set();
+  for (const row of rows) {
+    const s =
+      (row.r52?.prev ?? 'x') + ':' + (row.r52?.bodyLen ?? 'y');
+    if (sig.has(s)) continue;
+    sig.add(s);
+    out.push(row);
+    if (out.length >= Math.max(1, limit)) break;
+  }
+  return out;
+}
+
 /**
  * chrome r52_body_writers / chrome_tl_body_capture: cold mint emits
  * layout vector twice (+ optional browserinfo/f.mt), reads dpr×4 / ua×4.
@@ -334,68 +429,40 @@ function decodeR52(tok) {
 function padChromeHostReads(win) {
   if (!win || process.env.OPENCODE_MINT_HOST_PAD === '0') return;
   try {
+    // chrome_mi_natural_89 (2026-07-15 TL): prev=43 bodyLen=30 at=95.
+    // RESIDUAL_STATUS + mint_host_hits: real Chrome mint does NOT thrash
+    // screen.* / BarProp / screenX during collect — those pads merged mid into
+    // prev (jsdom prev 70–120 vs chrome 36–44). Keep pad to chrome-like dims only.
     for (let i = 0; i < 1; i++) void win.devicePixelRatio;
     for (let i = 0; i < 1; i++) {
       void win.innerWidth;
       void win.innerHeight;
     }
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 1; i++) {
       void win.outerWidth;
       void win.outerHeight;
     }
-    // fe_flag_reverse near layout emit: screenX/Y/Left/Top ×2, all BarProp
-    // .visible ×6, closed/opener/frameElement/length, screen.avail* ×3
-    void win.screenX;
-    void win.screenY;
-    void win.screenLeft;
-    void win.screenTop;
-    for (const bar of [
-      'menubar',
-      'toolbar',
-      'locationbar',
-      'personalbar',
-      'scrollbars',
-      'statusbar',
-    ]) {
-      try {
-        void win[bar];
-        void win[bar]?.visible;
-        void win[bar]?.visible;
-      } catch {
-        /* ignore */
-      }
-    }
-    void win.closed;
-    void win.opener;
-    void win.frameElement;
-    void win.length;
+    void win.isSecureContext;
+    // Single pass nav probes (chrome order: webdriver → mediaDevices → hw → …)
+    void win.navigator?.webdriver;
+    void win.navigator?.mediaDevices;
+    void win.navigator?.hardwareConcurrency;
+    void win.navigator?.maxTouchPoints;
+    void win.navigator?.languages;
+    void win.navigator?.plugins;
+    void win.navigator?.mimeTypes;
+    void win.navigator?.deviceMemory;
+    void win.navigator?.connection;
+    // chrome.csi once — do NOT enumerate win.chrome (jsdom was ×100+)
     try {
-      void win.screen?.width;
-      void win.screen?.height;
-      void win.screen?.availWidth;
-      void win.screen?.availHeight;
-      void win.screen?.availLeft;
-      void win.screen?.availTop;
-      void win.screen?.colorDepth;
-      void win.screen?.pixelDepth;
-      void win.screen?.orientation;
+      void win.chrome?.csi?.();
     } catch {
       /* ignore */
     }
-    void win.isSecureContext;
-    for (let i = 0; i < 3; i++) void win.navigator?.userAgent;
-    for (let i = 0; i < 3; i++) void win.navigator?.plugins;
-    void win.navigator?.plugins?.length;
-    void win.navigator?.mimeTypes;
-    void win.navigator?.languages;
-    void win.navigator?.hardwareConcurrency;
-    void win.navigator?.deviceMemory;
-    void win.navigator?.maxTouchPoints;
-    void win.navigator?.cookieEnabled;
-    void win.navigator?.connection;
-    void win.navigator?.mediaDevices;
-    void win.navigator?.webdriver;
     try {
+      void win.document?.readyState;
+      void win.document?.body;
+      void win.document?.documentElement;
       void win.document?.hasFocus?.();
     } catch {
       /* ignore */
@@ -408,6 +475,7 @@ function padChromeHostReads(win) {
     }
     // Do NOT pad Math.random / Function.toString — host_delta_mint showed
     // pre-mint random thrash inflated prev (→96) and flipped marker 004b→004c.
+    // Do NOT pad screen.* / BarProp / screenX — chrome natural TL has 0 of those.
   } catch {
     /* ignore */
   }
@@ -1096,95 +1164,54 @@ export async function mintBotguardToken(pack) {
         // is ~2600B. Prefer compact AAAA with chrome-like r52 bodyLen (~28–36).
         // layout inject alone can shrink body to 15–20 and still uicd — score
         // toward chrome_tl_body_capture bodyLen≈28–36 / next≈34–47.
-        const CHROME_LEN_TARGET = Number(process.env.BOTGUARD_LEN_TARGET || 1650);
-        // chrome_body_ops TL bodyLen=42; path_c often 29–36. Prefer ~36.
-        const BODY_TARGET = Number(process.env.BOTGUARD_R52_BODY_TARGET || 36);
-        const NEXT_TARGET = Number(process.env.BOTGUARD_R52_NEXT_TARGET || 42);
         let bestBang = null;
-        // snap_host_once_perfbrand (2026-07-14): jsdom MI TL:true once with
-        // bodyLen=13 prev=55 AAAA marker 004b — previous scorer hard-penalized
-        // body<24 (+120) and prev>40 (+80), so early-finish never kept that
-        // band and multi-snap later overwrote with other AAAA tokens.
-        // Prefer AAAA+004b async bang; soft-prefer chrome body/prev without
-        // discarding the proven TL compact band.
+        // Prefer multi-snap collection for MI candidate ranking unless forced off.
+        // Early-finish only on chrome-tight band (prev 36–48) so we do not lock
+        // onto inflated prev=60–80 tokens that always uicd.
+        const collectAll = process.env.OPENCODE_MINT_ALL_CANDIDATES === '1';
+        const multiCand = process.env.OPENCODE_MINT_MULTI !== '0';
         const scoreBang = (res) => {
-          const dist = Math.abs(res.len - CHROME_LEN_TARGET);
-          const aaaaBonus =
-            res.full && String(res.full).includes('AAAA') ? -40 : 30;
-          const shortPenalty = res.len < 1200 ? 200 : 0;
           const viaBias =
             res.via === 'async' || String(res.label).includes('async') ? 0 : 30;
-          let r52Score = 0;
-          const r = res.r52;
-          if (r) {
-            if (r.marker === '6801077e004b') r52Score -= 20;
-            else r52Score += 40;
-            // Soft body target — allow compact 12–24 that once hit TL
-            const bl = r.bodyLen ?? 0;
-            if (bl >= 12 && bl <= 48) {
-              r52Score += Math.abs(bl - BODY_TARGET) * 3;
-            } else if (bl > 0 && bl < 12) {
-              r52Score += 80;
-            } else if (bl > 48 && bl <= 80) {
-              r52Score += 40;
-            } else if (bl > 80) {
-              r52Score += 160;
-            }
-            r52Score += Math.abs((r.next ?? 0) - NEXT_TARGET) * 2;
-            if (r.hasAAAA) r52Score -= 15;
-            // Soft prev: chrome ~27–32 preferred, jsdom TL-hit ~45–60 allowed
-            if (r.prev != null) {
-              if (r.prev >= 24 && r.prev <= 36) r52Score -= 25;
-              else if (r.prev >= 40 && r.prev <= 70) r52Score += 10;
-              else r52Score += Math.abs(r.prev - 29) * 3;
-            }
-          } else {
-            r52Score += 60;
-          }
-          return dist + shortPenalty + viaBias + aaaaBonus + r52Score;
+          return scoreBgToken(res.full) + viaBias;
         };
-        const collectAll = process.env.OPENCODE_MINT_ALL_CANDIDATES === '1';
         const consider = (tok, via) => {
           const res = tokenResult(label + '/' + via, via, tok);
           if (res.bang) {
             rememberToken(res);
             if (!bestBang || scoreBang(res) < scoreBang(bestBang)) bestBang = res;
             const r = res.r52;
-            // Chrome-like band (path_c TL)
-            const chromeLike =
+            // Chrome natural TL band (oracle prev=43 body=30) — safe early finish
+            const chromeTight =
               r &&
               r.hasAAAA &&
-              r.marker === '6801077e004b' &&
-              r.bodyLen >= 24 &&
-              r.bodyLen <= 48 &&
-              r.next >= 28 &&
-              r.next <= 60 &&
+              (r.marker === '6801077e004b' || r.marker === '6801077e004c') &&
+              r.bodyLen >= 16 &&
+              r.bodyLen <= 40 &&
+              r.next >= 20 &&
+              r.next <= 50 &&
               r.prev != null &&
-              r.prev >= 24 &&
-              r.prev <= 36;
-            // Proven jsdom TL band (snap_host_once_perfbrand): compact body
-            // with AAAA+004b even when prev is still elevated
-            const jsdomTlBand =
-              r &&
-              r.hasAAAA &&
-              r.marker === '6801077e004b' &&
-              r.bodyLen >= 12 &&
-              r.bodyLen <= 28 &&
-              r.next >= 16 &&
-              r.next <= 36 &&
-              r.prev != null &&
-              r.prev >= 40 &&
-              r.prev <= 70;
-            if (!collectAll &&
+              r.prev >= 36 &&
+              r.prev <= 48;
+            if (
+              !collectAll &&
+              !multiCand &&
               via === 'async' &&
               res.len >= 1500 &&
               res.len <= 2800 &&
-              (chromeLike || jsdomTlBand)
+              chromeTight
             ) {
               finish(res);
             }
-            // Also accept natural-band long tokens
-            if (!collectAll && via === 'async' && res.len >= 2400 && res.len <= 5500) {
+            // multi default: keep collecting; finish early only if tight chrome
+            if (
+              multiCand &&
+              !collectAll &&
+              via === 'async' &&
+              chromeTight &&
+              res.len >= 1500 &&
+              res.len <= 2800
+            ) {
               finish(res);
             }
           } else {
@@ -1243,16 +1270,17 @@ export async function mintBotguardToken(pack) {
                 consider(tok, via);
                 if (!collectAll && !settled && bestBang) {
                   const r = bestBang.r52;
+                  // Early finish only when prev is chrome-tight (36–48)
                   if (
                     r &&
                     r.hasAAAA &&
                     (r.marker === '6801077e004b' ||
                       r.marker === '6801077e004c') &&
-                    r.bodyLen >= 26 &&
-                    r.bodyLen <= 48 &&
+                    r.bodyLen >= 16 &&
+                    r.bodyLen <= 40 &&
                     r.prev != null &&
-                    r.prev >= 24 &&
-                    r.prev <= 36
+                    r.prev >= 36 &&
+                    r.prev <= 48
                   ) {
                     finish(bestBang);
                   }
@@ -1273,16 +1301,18 @@ export async function mintBotguardToken(pack) {
           }
         };
 
-        const after15 = Number(process.env.OPENCODE_MINT_SNAP_AFTER_15_MS || 20);
+        // chrome natural first useful snap ~140ms after f.W body≈30.
+        // jsdom after15=20 often yields body 12–15 (under-baked). Default 80.
+        const after15 = Number(process.env.OPENCODE_MINT_SNAP_AFTER_15_MS || 80);
         const forceSnapMs = process.env.OPENCODE_MINT_SNAP_MS
           ? Number(process.env.OPENCODE_MINT_SNAP_MS)
           : 0;
         // If forced absolute snap ms, use it; else schedule from push.15
         if (forceSnapMs > 0) {
           setTimeout(() => snapOnce('async'), forceSnapMs);
-          setTimeout(() => snapOnce('async2'), forceSnapMs + 80);
+          setTimeout(() => snapOnce('async2'), forceSnapMs + 100);
         } else {
-          // Watch push.15 then snap quickly (chrome TL window)
+          // Watch push.15 then snap in chrome TL window (not thrash chain)
           try {
             const ap = window.Array?.prototype?.push;
             if (typeof ap === 'function' && !ap.__fpSnap15) {
@@ -1294,7 +1324,8 @@ export async function mintBotguardToken(pack) {
                   if (!scheduled && args[0] === 15) {
                     scheduled = true;
                     setTimeout(() => snapOnce('async'), after15);
-                    setTimeout(() => snapOnce('async2'), after15 + 80);
+                    // one backup only — later snaps thrash bodyLen → 6–10
+                    setTimeout(() => snapOnce('async2'), after15 + 100);
                   }
                 } catch {
                   /* ignore */
@@ -1306,11 +1337,15 @@ export async function mintBotguardToken(pack) {
           } catch {
             /* ignore */
           }
-          // Fallback if push.15 never seen: snap at ~200ms (chrome first window)
-          setTimeout(() => snapOnce('async-fallback'), 200);
-          setTimeout(() => snapOnce('async-fallback2'), 280);
+          // Fallback if push.15 never seen
+          setTimeout(() => snapOnce('async-fallback'), 250);
+          setTimeout(() => snapOnce('async-fallback2'), 350);
         }
 
+        // wait for primary+backup snaps before ranking
+        const finishMs = multiCand
+          ? Math.max(COLLECT_MS + 700, 1800)
+          : Math.max(COLLECT_MS + 500, 1500);
         setTimeout(() => {
           if (settled) return;
           if (bestBang) finish(bestBang);
@@ -1331,9 +1366,9 @@ export async function mintBotguardToken(pack) {
               if (settled) return;
               if (bestBang) finish(bestBang);
               else finish({ label, err: 'no bang token', force: true });
-            }, 200);
+            }, multiCand ? 400 : 200);
           }
-        }, Math.max(COLLECT_MS + 500, 1500));
+        }, finishMs);
       } catch (e) {
         finish({ label, err: e.message, force: true });
       }
@@ -1352,9 +1387,15 @@ export async function mintBotguardToken(pack) {
     attempts.push(r);
     if (r.bang && r.full) {
       rememberToken(r);
+      const ranked = rankBgTokenCandidates(
+        [r.full, ...tokenCandidates],
+        Number(process.env.OPENCODE_MINT_CANDIDATE_LIMIT || 8)
+      );
+      const best = ranked[0]?.token || r.full;
       return {
-        token: r.full,
-        tokenCandidates: [r.full, ...tokenCandidates.filter((t) => t !== r.full)],
+        token: best,
+        tokenCandidates: ranked.map((x) => x.token),
+        rankedCandidates: ranked,
         bang: true,
         attempts,
         loadVia,

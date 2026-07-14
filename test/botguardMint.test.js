@@ -5,10 +5,31 @@ import {
   extractBotguardPack,
   extractWizContext,
   mintBotguardToken,
+  decodeR52,
+  scoreBgToken,
+  rankBgTokenCandidates,
 } from '../src/botguardMint.js';
 import { buildMi613eParams, buildB4hajbParams, parseWrbFr, extractTL } from '../src/protocolLoginZero.js';
 import { CookieJar, batchUrl, batchBody, classifyFetchSite } from '../src/httpJar.js';
 import { buildGoogleXhrHeaders } from '../src/env.js';
+
+test('rankBgTokenCandidates prefers chrome-like prev/body band', () => {
+  // Synthetic bang-shaped strings with embedded R52 are hard; score pure length/AAAA.
+  const bad = '!' + 'A'.repeat(900);
+  const better = '!' + 'AAAA' + 'B'.repeat(1700);
+  const ranked = rankBgTokenCandidates([bad, better], 4);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].token, better);
+  assert.ok(scoreBgToken(better) < scoreBgToken(bad));
+  assert.equal(decodeR52(better), null); // no real 0x52 framing in synthetic
+});
+
+test('protocolLoginZero multi-candidate MI uses rankBgTokenCandidates', async () => {
+  const src = readFileSync(new URL('../src/protocolLoginZero.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('rankBgTokenCandidates'));
+  assert.ok(src.includes('OPENCODE_MI_CANDIDATES') || src.includes('rankedCandidates'));
+  assert.ok(src.includes('for (let ci = 0'));
+});
 
 const SCRATCH_IDENT =
   process.env.OPENCODE_SCRATCH_IDENT ||
