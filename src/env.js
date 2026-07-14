@@ -376,6 +376,16 @@ export const PERFORMANCE_MEMORY = {
 function installChromePerformanceTimeline(win, origin) {
   const perf = win.performance;
   if (!perf) return;
+  const perfProto = Object.getPrototypeOf(perf) || perf;
+  const definePerf = (key, descriptor) => {
+    Object.defineProperty(perfProto, key, descriptor);
+    try {
+      const own = Object.getOwnPropertyDescriptor(perf, key);
+      if (own?.configurable) delete perf[key];
+    } catch {
+      /* ignore */
+    }
+  };
   // Live chrome-devtools PerformanceNavigationTiming on accounts identifier
   // (ms relative to timeOrigin). Cold path_c uses type "navigate".
   const navStart = origin;
@@ -431,7 +441,7 @@ function installChromePerformanceTimeline(win, origin) {
       } catch {
         /* ignore */
       }
-      Object.defineProperty(perf, "timing", {
+      definePerf("timing", {
         configurable: true,
         enumerable: true,
         get: () => timingObj,
@@ -462,7 +472,7 @@ function installChromePerformanceTimeline(win, origin) {
       } catch {
         /* ignore */
       }
-      Object.defineProperty(perf, "navigation", {
+      definePerf("navigation", {
         configurable: true,
         enumerable: true,
         get: () => navObj,
@@ -619,16 +629,28 @@ function installChromePerformanceTimeline(win, origin) {
   }
 
   const ensureFn = (name, fn) => {
-    if (typeof perf[name] === "function") return;
+    if (typeof perfProto[name] === "function") return;
     try {
-      perf[name] = fn;
+      Object.defineProperty(perfProto, name, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: fn,
+      });
+      try {
+        const own = Object.getOwnPropertyDescriptor(perf, name);
+        if (own?.configurable) delete perf[name];
+      } catch {
+        /* ignore */
+      }
       win.__fpPerfFns = win.__fpPerfFns || [];
       win.__fpPerfFns.push(fn);
     } catch {
       try {
-        Object.defineProperty(perf, name, {
+        Object.defineProperty(perfProto, name, {
           configurable: true,
           enumerable: true,
+          writable: true,
           value: fn,
         });
       } catch {
@@ -2223,6 +2245,18 @@ export function applyChromeFingerprint(win, opts = {}) {
   // to call Date.now so r52 shrinks (next≈27, hasAAAA).
 
   if (win.performance) {
+    const perf = win.performance;
+    const perfProto = Object.getPrototypeOf(perf) || perf;
+    const definePerf = (key, descriptor) => {
+      try {
+        Object.defineProperty(perfProto, key, descriptor);
+        const own = Object.getOwnPropertyDescriptor(perf, key);
+        if (own?.configurable) delete perf[key];
+        return true;
+      } catch {
+        return false;
+      }
+    };
     try {
       const mem = { ...PERFORMANCE_MEMORY };
       try {
@@ -2233,12 +2267,22 @@ export function applyChromeFingerprint(win, opts = {}) {
       } catch {
         /* ignore */
       }
-      define(win.performance, "memory", () => mem);
+      if (!definePerf("memory", {
+        configurable: true,
+        enumerable: true,
+        get: () => mem,
+      })) {
+        define(perf, "memory", () => mem);
+      }
     } catch {
-      win.performance.memory = { ...PERFORMANCE_MEMORY };
+      try {
+        perf.memory = { ...PERFORMANCE_MEMORY };
+      } catch {
+        /* ignore */
+      }
     }
     try {
-      Object.defineProperty(win.performance, Symbol.toStringTag, {
+      definePerf(Symbol.toStringTag, {
         value: "Performance",
         configurable: true,
       });
@@ -2269,14 +2313,27 @@ export function applyChromeFingerprint(win, opts = {}) {
         // fallback: wall clock delta without going through win.Date.now
         return Math.floor((Date.now() - t0ms) * 10) / 10;
       }
-      win.performance.now = now;
+      if (!definePerf("now", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: now,
+      })) {
+        perf.now = now;
+      }
       win.__fpPerfNow = now;
       try {
-        Object.defineProperty(win.performance, "timeOrigin", {
+        if (!definePerf("timeOrigin", {
           configurable: true,
           enumerable: true,
           get: () => origin,
-        });
+        })) {
+          Object.defineProperty(perf, "timeOrigin", {
+            configurable: true,
+            enumerable: true,
+            get: () => origin,
+          });
+        }
       } catch {
         /* ignore */
       }
@@ -2285,10 +2342,18 @@ export function applyChromeFingerprint(win, opts = {}) {
       // win.performance ~2200× vs chrome ~3× during mint (missing API thrash).
       installChromePerformanceTimeline(win, origin);
     } catch {
-      if (!win.performance.now) {
-        win.performance.now = function now() {
+      if (!perf.now) {
+        const fallbackNow = function now() {
           return Math.floor(Date.now() % 1e7);
         };
+        if (!definePerf("now", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: fallbackNow,
+        })) {
+          perf.now = fallbackNow;
+        }
       }
     }
   }

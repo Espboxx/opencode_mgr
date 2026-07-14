@@ -171,6 +171,17 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   ]);
   assert.equal(Object.isExtensible(child.chrome), true);
   assert.notEqual(child.performance, window.performance);
+  for (const key of ['memory', 'now', 'timeOrigin', 'timing', 'navigation']) {
+    assert.equal(
+      Object.getOwnPropertyDescriptor(child.performance, key),
+      undefined,
+      `performance.${key} must be inherited from the prototype`
+    );
+    assert.ok(
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(child.performance), key),
+      `performance.${key} must exist on the prototype`
+    );
+  }
   const nowValues = Array.from({ length: 20 }, () => child.performance.now());
   for (const value of [child.performance.timeOrigin, ...nowValues]) {
     assert.ok(
