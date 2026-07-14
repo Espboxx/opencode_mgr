@@ -533,6 +533,27 @@ function emitChromeLayoutSurfaces(win, opts = {}) {
     } catch {
       /* ignore */
     }
+    if (process.env.OPENCODE_MINT_HOST_PAD_EXTRA === '1') {
+      // r52_body_writers: natural Chrome reads these surfaces more often
+      // during the first snapshot than the interpreter-only path.
+      void win.navigator?.userAgent;
+      void win.navigator?.userAgent;
+      void win.navigator?.userAgent;
+      void win.devicePixelRatio;
+      void win.screen?.width;
+      void win.screen?.height;
+      void win.navigator?.cookieEnabled;
+      void win.performance?.now?.();
+      void win.performance?.now?.();
+      if (typeof win.Date?.now === 'function') {
+        for (let i = 0; i < 7; i++) win.Date.now();
+      }
+      try {
+        win.setTimeout?.(() => {}, 30000);
+      } catch {
+        /* ignore */
+      }
+    }
   } catch {
     /* ignore */
   }
