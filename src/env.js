@@ -335,12 +335,12 @@ export const MEDIA_DEVICES = [
   { deviceId: "communications", kind: "audioinput", label: "", groupId: "g1" },
 ];
 
-// js-reverse oracle (2026-07-14): fresh headed Chrome identifier page reports
-// 4g / rtt=0 / downlink=1.45 on the active proxy connection.
+// js-reverse oracle (2026-07-14): current headed Chrome 150 reports rtt=250
+// and downlink=1.6 on the active proxy connection.
 export const CONNECTION_INFO = {
   effectiveType: "4g",
-  rtt: 0,
-  downlink: 1.45,
+  rtt: 250,
+  downlink: 1.6,
   saveData: false,
   // omit type — live probe often has type undefined on some Chrome builds
 };
