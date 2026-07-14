@@ -670,11 +670,14 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       });
 
       // Skip browserinfo: can rotate session state and invalidate fresh BotGuard tokens.
+      // Natural accepted captures req56/req44 match the legacy fixture exactly:
+      // p37 session pairs contain app_domain (14 pairs). The current fixture
+      // omits that pair and consistently yields gf.uicd on this path.
       const miParams = buildMi613eParams({
         email: account.email,
         bgToken: mint1Token,
         wiz,
-        templateName: 'current',
+        templateName: 'legacy',
       });
       const miUrl = batchUrl({
         rpcids: RPC.email,
