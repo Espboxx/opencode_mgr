@@ -333,8 +333,8 @@ function decodeR52(tok) {
 function padChromeHostReads(win) {
   if (!win || process.env.OPENCODE_MINT_HOST_PAD === '0') return;
   try {
-    for (let i = 0; i < 4; i++) void win.devicePixelRatio;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 1; i++) void win.devicePixelRatio;
+    for (let i = 0; i < 1; i++) {
       void win.innerWidth;
       void win.innerHeight;
     }
@@ -382,7 +382,7 @@ function padChromeHostReads(win) {
       /* ignore */
     }
     void win.isSecureContext;
-    for (let i = 0; i < 4; i++) void win.navigator?.userAgent;
+    for (let i = 0; i < 3; i++) void win.navigator?.userAgent;
     for (let i = 0; i < 3; i++) void win.navigator?.plugins;
     void win.navigator?.plugins?.length;
     void win.navigator?.mimeTypes;
@@ -390,6 +390,7 @@ function padChromeHostReads(win) {
     void win.navigator?.hardwareConcurrency;
     void win.navigator?.deviceMemory;
     void win.navigator?.maxTouchPoints;
+    void win.navigator?.cookieEnabled;
     void win.navigator?.connection;
     void win.navigator?.mediaDevices;
     void win.navigator?.webdriver;
