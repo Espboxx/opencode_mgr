@@ -1945,7 +1945,15 @@ export function applyChromeFingerprint(win, opts = {}) {
     scr.availLeft = 0;
     scr.availTop = 0;
   }
-  win.screen = scr;
+  try {
+    Object.defineProperty(win, "screen", {
+      configurable: true,
+      enumerable: true,
+      get: () => scr,
+    });
+  } catch {
+    win.screen = scr;
+  }
 
   // Live headed chrome-devtools on accounts.google.com: isSecureContext=true.
   // Headless-only false was from older puppeteer probes; prefer live headed.
