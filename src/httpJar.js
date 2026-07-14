@@ -191,17 +191,19 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
   const method = opts.method || 'GET';
   const isNav = opts.navigate !== false && method === 'GET' && !opts.contentType;
   const isAccountsGoogle = new URL(url).hostname === 'accounts.google.com';
+  const isAccountsNavigation = isAccountsGoogle && isNav;
   const headers = {
     'user-agent': CHROME_UA,
     accept:
       opts.accept ||
       'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
-    // Natural Chrome identifier/account pages do not send Accept-Language on
-    // this host. Keep the old default for non-Google application hops, while
-    // allowing callers to opt in explicitly when a target requires it.
+    // Current Chrome OAuth navigation sends the short locale header. Keep the
+    // broader application default for non-Google hops.
     ...(opts.acceptLanguage
       ? { 'accept-language': opts.acceptLanguage }
-      : !isAccountsGoogle
+      : isAccountsNavigation
+        ? { 'accept-language': 'zh-CN,zh;q=0.9' }
+        : !isAccountsGoogle
         ? { 'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7' }
         : {}),
     ...(isAccountsGoogle
@@ -213,20 +215,18 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
     ...(isNav
       ? {
           'upgrade-insecure-requests': '1',
-          ...(isAccountsGoogle
-            ? {}
-            : {
-                'sec-fetch-dest': 'document',
-                'sec-fetch-mode': 'navigate',
-                'sec-fetch-site': classifyFetchSite(url, opts.referer),
-                'sec-fetch-user': '?1',
-              }),
+          'sec-fetch-dest': 'document',
+          'sec-fetch-mode': 'navigate',
+          'sec-fetch-site': classifyFetchSite(url, opts.referer),
+          'sec-fetch-user': '?1',
+          ...(isAccountsNavigation ? { priority: 'u=0, i' } : {}),
         }
       : {}),
     ...(opts.headers || {}),
   };
   if (cookie) headers.cookie = cookie;
   if (opts.referer) headers.referer = opts.referer;
+  else if (isAccountsNavigation) headers.referer = 'https://www.google.com/';
   if (opts.origin) headers.origin = opts.origin;
   if (opts.contentType) headers['content-type'] = opts.contentType;
   return headers;
