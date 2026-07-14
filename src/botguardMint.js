@@ -333,7 +333,8 @@ function decodeR52(tok) {
 function padChromeHostReads(win) {
   if (!win || process.env.OPENCODE_MINT_HOST_PAD === '0') return;
   try {
-    for (let i = 0; i < 4; i++) void win.devicePixelRatio;
+    // Chrome total is three reads on the cold path; jsdom performs one.
+    for (let i = 0; i < 2; i++) void win.devicePixelRatio;
     for (let i = 0; i < 3; i++) {
       void win.innerWidth;
       void win.innerHeight;
