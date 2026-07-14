@@ -382,7 +382,8 @@ function padChromeHostReads(win) {
       /* ignore */
     }
     void win.isSecureContext;
-    for (let i = 0; i < 4; i++) void win.navigator?.userAgent;
+    // BotGuard itself reads UA once on this path; Chrome total is four.
+    for (let i = 0; i < 3; i++) void win.navigator?.userAgent;
     for (let i = 0; i < 3; i++) void win.navigator?.plugins;
     void win.navigator?.plugins?.length;
     void win.navigator?.mimeTypes;
