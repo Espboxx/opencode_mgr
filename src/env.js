@@ -1,5 +1,5 @@
 /**
- * Chrome 131 (Windows 10 x64) fingerprint environment for Node BotGuard.
+ * Chrome 150 (Windows 10 x64) fingerprint environment for Node BotGuard.
  * Loaded before Google identity BotGuard interpreter runs.
  * OBJECTIVE env.js — large real Chrome surface, not a stub.
  */
@@ -11,21 +11,21 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const __envDir = dirname(fileURLToPath(import.meta.url));
 
-export const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-export const CHROME_VERSION = "131.0.0.0";
+export const CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+export const CHROME_VERSION = "150.0.0.0";
 export const PLATFORM = "Win32";
 export const DEFAULT_URL = "https://accounts.google.com/v3/signin/identifier";
 export const FINGERPRINT_SEED = 0x6f7a3131;
 
 export const UA_DATA_BRANDS = [
-  { brand: "Chromium", version: "131" },
-  { brand: "Google Chrome", version: "131" },
+  { brand: "Chromium", version: "150" },
+  { brand: "Google Chrome", version: "150" },
   { brand: "Not_A Brand", version: "24" },
 ];
 
 export const UA_DATA_FULL_VERSION_LIST = [
-  { brand: "Chromium", version: "131.0.6778.86" },
-  { brand: "Google Chrome", version: "131.0.6778.86" },
+  { brand: "Chromium", version: "150.0.0.0" },
+  { brand: "Google Chrome", version: "150.0.0.0" },
   { brand: "Not_A Brand", version: "10.0.0.24" },
 ];
 
