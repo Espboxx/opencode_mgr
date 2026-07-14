@@ -487,6 +487,40 @@ function makePerformanceEventCounts(win) {
   return eventCounts;
 }
 
+function reorderPerformancePrototype(perfProto) {
+  const order = [
+    "timeOrigin",
+    "onresourcetimingbufferfull",
+    "clearMarks",
+    "clearMeasures",
+    "clearResourceTimings",
+    "getEntries",
+    "getEntriesByName",
+    "getEntriesByType",
+    "mark",
+    "measure",
+    "setResourceTimingBufferSize",
+    "toJSON",
+    "now",
+    "constructor",
+    "timing",
+    "navigation",
+    "memory",
+    "eventCounts",
+    "interactionCount",
+  ];
+  for (const key of order) {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(perfProto, key);
+      if (!desc || !desc.configurable) continue;
+      delete perfProto[key];
+      Object.defineProperty(perfProto, key, desc);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 function installChromePerformanceTimeline(win, origin) {
   const perf = win.performance;
   if (!perf) return;
@@ -882,6 +916,7 @@ function installChromePerformanceTimeline(win, origin) {
       navigation: perf.navigation,
     };
   });
+  reorderPerformancePrototype(perfProto);
 }
 
 // BotGuard runs its VM in /_/bscframe and calls this clock thousands of times.
@@ -2473,12 +2508,12 @@ export function applyChromeFingerprint(win, opts = {}) {
         if (!definePerf("timeOrigin", {
           configurable: true,
           enumerable: true,
-          get: () => origin,
+          get: makeNamedPerformanceGetter(win, "timeOrigin", () => origin),
         })) {
           Object.defineProperty(perf, "timeOrigin", {
             configurable: true,
             enumerable: true,
-            get: () => origin,
+            get: makeNamedPerformanceGetter(win, "timeOrigin", () => origin),
           });
         }
       } catch {
