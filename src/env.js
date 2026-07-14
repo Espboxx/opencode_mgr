@@ -1490,8 +1490,7 @@ export function applyChromeFingerprint(win, opts = {}) {
   defineNav(win, "platform", () => PLATFORM);
   defineNav(win, "vendor", () => "Google Inc.");
   defineNav(win, "language", () => "zh-CN");
-  // Fresh headed Chrome snapshot: navigator.languages has length 1.
-  defineNav(win, "languages", () => Object.freeze(["zh-CN"]));
+  defineNav(win, "languages", () => Object.freeze(["zh-CN", "zh"]));
   defineNav(win, "webdriver", () => false);
   defineNav(win, "hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency);
   defineNav(win, "deviceMemory", () => NAV_HARDWARE.deviceMemory);
@@ -3466,7 +3465,7 @@ function sealIframeChildRealm(parentWin, cw) {
     ["platform", () => PLATFORM],
     ["vendor", () => "Google Inc."],
     ["language", () => "zh-CN"],
-    ["languages", () => Object.freeze(["zh-CN"])],
+    ["languages", () => Object.freeze(["zh-CN", "zh"])],
     ["webdriver", () => false],
     ["hardwareConcurrency", () => NAV_HARDWARE.hardwareConcurrency],
     ["deviceMemory", () => NAV_HARDWARE.deviceMemory],
