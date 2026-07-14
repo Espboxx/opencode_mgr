@@ -13,6 +13,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const zeroSrc = () =>
   readFileSync(new URL('../src/protocolLoginZero.js', import.meta.url), 'utf8');
 
+test('zero-browser post-auth flow preserves regional Google hosts', () => {
+  const zero = zeroSrc();
+  assert.ok(!zero.includes('forceAccountsGoogleCom'), 'zero path must not rewrite regional SetSID');
+  assert.ok(!zero.includes('Never fetch SetSID/consent on regional TLD'));
+});
+
 test('src/chromeMint.js is not on shipped path (research-only if present)', () => {
   // Skeptic claimed src/chromeMint.js:263 spawns Chromium on success path.
   // chromeMint must not live under src/ — optional research probes only.

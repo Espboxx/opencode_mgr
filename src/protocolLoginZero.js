@@ -15,7 +15,6 @@ import {
   installProxy,
   jarFetch,
   absUrl,
-  forceAccountsGoogleCom,
   batchUrl,
   batchBody,
   googleBatch,
@@ -946,8 +945,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       for (const u0 of hops2) {
         let u = u0;
         // Chrome chain: Referer is the *previous* hop, never the URL being fetched.
-        let prevReferer = pwdReferer || pageUrl;
-        let sawSetSID = false;
+        let prevReferer = new URL(pwdReferer || pageUrl).origin + '/';
         for (let i = 0; i < 20; i++) {
           const hopReferer = prevReferer;
           r = await jarFetch(sessionJar, u, {
@@ -972,9 +970,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               );
             }
           }
-          let loc2 = forceAccountsGoogleCom(
-            absUrl(u, r.headers.get('location'))
-          );
+          let loc2 = absUrl(u, r.headers.get('location'));
           if (r.status >= 300 && r.status < 400 && loc2) {
             if (loc2.includes('auth.opencode.ai') || loc2.includes('opencode.ai')) {
               const codeM = loc2.match(/[?&]code=([^&]+)/);
@@ -984,18 +980,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               }
               // form_post may land with id_token later
             }
-            prevReferer = forceAccountsGoogleCom(u);
             u = loc2;
-            if (/SetSID/i.test(u)) sawSetSID = true;
-            continue;
-          }
-          // Never fetch SetSID/consent on regional TLD
-          if (
-            r.status === 200 &&
-            /accounts\.google\.com\.[a-z]{2,3}/i.test(u)
-          ) {
-            prevReferer = u;
-            u = forceAccountsGoogleCom(u);
             continue;
           }
           // 200 and soft-fail 401 both carry HTML (SetSID refresh / consent form).
@@ -1066,9 +1051,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
                 }
               }
               if (!next && metaR) next = metaR[1];
-              prevReferer = forceAccountsGoogleCom(u);
-              sawSetSID = sawSetSID || /SetSID/i.test(u);
-              u = forceAccountsGoogleCom(absUrl(u, next));
+              prevReferer = new URL(u).origin + '/';
+              u = absUrl(u, next);
               // Drop hash fragment for undici GET (some 401s tied to # alone)
               u = u.replace(/#.*$/, '');
               meta.hops.push({
