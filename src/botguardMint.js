@@ -978,16 +978,6 @@ export async function mintBotguardToken(pack) {
         // Natural Chrome AccountsSignInUi signature (live hook):
         // a(program, cb, true, undefined, h, [[],[]], "", false, [fn,fn,fn,fn])
         const emptyFns = [() => {}, () => {}, () => {}, () => {}];
-        // Chrome's natural identifier flow warms the two f() callbacks before
-        // starting a(); doing this after a() changes the first attestation.
-        try {
-          if (typeof bg.f === 'function') {
-            bg.f(() => {});
-            bg.f(() => {});
-          }
-        } catch {
-          /* optional warm-up */
-        }
         const ret = bg.a(
           prog,
           function (asyncSnap) {
@@ -1009,7 +999,7 @@ export async function mintBotguardToken(pack) {
         // Strategy: (1) poll for bg.f ASAP after a() and call f×2 to QUEUE W
         // before bsc completes; (2) also call on push.15 if not yet delivered;
         // (3) FIRST snap ~80ms after push.15 (not 3200ms).
-        const earlyF = process.env.OPENCODE_MINT_EARLY_F === '1';
+        const earlyF = process.env.OPENCODE_MINT_EARLY_F !== '0';
         let saw15At = 0;
         try {
           let fCalls = 0;
