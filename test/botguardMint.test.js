@@ -7,7 +7,7 @@ import {
   mintBotguardToken,
 } from '../src/botguardMint.js';
 import { buildMi613eParams, buildB4hajbParams, parseWrbFr, extractTL } from '../src/protocolLoginZero.js';
-import { CookieJar, batchUrl, batchBody } from '../src/httpJar.js';
+import { CookieJar, batchUrl, batchBody, classifyFetchSite } from '../src/httpJar.js';
 import { buildGoogleXhrHeaders } from '../src/env.js';
 
 const SCRATCH_IDENT =
@@ -213,6 +213,22 @@ test('CookieJar stores and filters by domain', () => {
   assert.equal(jar.get('auth'), 'Fe26.2**abc');
   assert.ok(jar.header('https://opencode.ai/workspace/x').includes('auth='));
   assert.ok(jar.header('https://accounts.google.com/v3').includes('__Host-GAPS='));
+});
+
+test('classifyFetchSite matches navigation origin relationships', () => {
+  assert.equal(classifyFetchSite('https://accounts.google.com/x'), 'none');
+  assert.equal(
+    classifyFetchSite('https://accounts.google.com/x', 'https://accounts.google.com/y'),
+    'same-origin'
+  );
+  assert.equal(
+    classifyFetchSite('https://mail.google.com/x', 'https://accounts.google.com/y'),
+    'same-site'
+  );
+  assert.equal(
+    classifyFetchSite('https://accounts.google.com.vn/x', 'https://accounts.google.com/y'),
+    'cross-site'
+  );
 });
 
 test('CookieJar keeps same-name cookies isolated by domain', () => {

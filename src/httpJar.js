@@ -120,6 +120,20 @@ export function installProxy(proxy) {
   return prev;
 }
 
+function siteKey(hostname) {
+  const labels = hostname.toLowerCase().split('.').filter(Boolean);
+  return labels.slice(-2).join('.');
+}
+
+export function classifyFetchSite(url, referer) {
+  if (!referer) return 'none';
+  const target = new URL(url);
+  const source = new URL(referer);
+  if (target.origin === source.origin) return 'same-origin';
+  if (siteKey(target.hostname) === siteKey(source.hostname)) return 'same-site';
+  return 'cross-site';
+}
+
 /**
  * @param {CookieJar} jar
  * @param {string} url
@@ -140,7 +154,7 @@ export async function jarFetch(jar, url, opts = {}) {
           'upgrade-insecure-requests': '1',
           'sec-fetch-dest': 'document',
           'sec-fetch-mode': 'navigate',
-          'sec-fetch-site': opts.referer ? 'same-origin' : 'none',
+          'sec-fetch-site': classifyFetchSite(url, opts.referer),
           'sec-fetch-user': '?1',
         }
       : {}),
