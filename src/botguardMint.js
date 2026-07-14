@@ -1007,6 +1007,20 @@ export async function mintBotguardToken(pack) {
     /* ignore */
   }
 
+  // Natural Chrome reaches `complete` before the first BotGuard snapshot.
+  // Keep this opt-in because setting it during environment bootstrap changes
+  // the interpreter's DOMContentLoaded branch and historically produced FNL~.
+  if (process.env.OPENCODE_MINT_READY_COMPLETE === '1') {
+    try {
+      Object.defineProperty(window.document, 'readyState', {
+        configurable: true,
+        get: () => 'complete',
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+
   const attempts = [];
   const tokenCandidates = [];
   const seenTokenCandidates = new Set();
