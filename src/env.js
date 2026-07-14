@@ -36,8 +36,7 @@ export const SCREEN_PROPS = {
   width: 2560,
   height: 1440,
   availWidth: 2560,
-  // Fresh headed js-reverse sessions expose the taskbar-reserved height.
-  availHeight: 1392,
+  availHeight: 1440,
   availLeft: 0,
   availTop: 0,
   colorDepth: 24,
