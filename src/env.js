@@ -3924,6 +3924,37 @@ function sealIframeChildRealm(parentWin, cw) {
   } catch {
     /* ignore */
   }
+  // Chrome keeps the bscframe Performance surface on its own realm's
+  // prototype as well. jsdom creates a separate Performance prototype for
+  // the iframe, so install the passive timeline and memory getter there.
+  try {
+    const cperf = cw.performance;
+    const cproto = cperf && (Object.getPrototypeOf(cperf) || cperf);
+    if (cperf && cproto) {
+      const corigin = Number(cperf.timeOrigin) || Date.now();
+      const cmem = { ...PERFORMANCE_MEMORY };
+      try {
+        Object.defineProperty(cmem, Symbol.toStringTag, {
+          value: "MemoryInfo",
+          configurable: true,
+        });
+      } catch {
+        /* ignore */
+      }
+      Object.defineProperty(cproto, "memory", {
+        configurable: true,
+        enumerable: true,
+        get: () => cmem,
+      });
+      Object.defineProperty(cproto, Symbol.toStringTag, {
+        value: "Performance",
+        configurable: true,
+      });
+      installChromePerformanceTimeline(cw, corigin);
+    }
+  } catch {
+    /* ignore */
+  }
   try {
     installBscframePerformanceClock(cw);
   } catch {
