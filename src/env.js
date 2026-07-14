@@ -821,17 +821,16 @@ export function buildGoogleXhrHeaders({ dsh, cookie, referer, extra = {} } = {})
   };
 }
 
-// Live chrome-devtools on accounts.google.com identifier (headed):
-// csi.pageT is large (seconds since process start * 1000 scale), not ~120ms.
-// loadTimes spans ~5–7s for real navigation. Match that shape.
+// js-reverse oracle (2026-07-14) on the current Chrome 150 identifier page:
+// csi.tran=16, onloadT-startE≈400ms, and loadTimes spans <1s on h2.
 //
 // host_probe_ab / chrome-devtools reverse: BG calls chrome.csi once during mint.
 // Prior CHROME_CSI/LOAD_TIMES burned Math.random on every call → inflated
 // Math.random mint counts vs Blink native csi (no JS PRNG). Keep deterministic
 // offsets from Date.now / performance.now only — no Math.random.
 export const CHROME_CSI = () => {
-  // Live probe (jsdom_perf_nav_probe / chrome-devtools): pageT ~15–18s on cold
-  // identifier; startE ≈ navigationStart wall clock; onloadT ≈ startE + ~5–6s.
+  // Keep the process/page clock dynamic; Chrome reports pageT near its
+  // performance clock rather than a fixed wall-clock constant.
   const now = Date.now();
   let pageT = 16830.1;
   try {
@@ -844,26 +843,26 @@ export const CHROME_CSI = () => {
     /* keep default */
   }
   const startE = now - Math.floor(pageT);
-  const onloadT = startE + 5508;
+  const onloadT = startE + 400;
   return {
     startE,
     onloadT,
     pageT,
-    tran: 15,
+    tran: 16,
   };
 };
 
 export const CHROME_LOAD_TIMES = () => {
   // Seconds since epoch (Chrome loadTimes uses double seconds).
-  // Live chrome-devtools shape: ~5–7s span request→finish, h2, navigationType Other.
+  // Current Chrome oracle: request→finish is roughly 0.75s on h2.
   // No Math.random — host_probe_ab residual was PRNG burn inside csi/loadTimes.
   const finish = Date.now() / 1000;
-  const requestTime = finish - 6.8;
+  const requestTime = finish - 0.75;
   const startLoadTime = requestTime;
-  const commitLoadTime = requestTime + 4.9;
-  const firstPaintTime = commitLoadTime + 0.99;
-  const finishDocumentLoadTime = firstPaintTime + 0.36;
-  const finishLoadTime = finishDocumentLoadTime + 0.33;
+  const commitLoadTime = requestTime + 0.17;
+  const firstPaintTime = commitLoadTime + 0.13;
+  const finishDocumentLoadTime = requestTime + 0.4;
+  const finishLoadTime = requestTime + 0.75;
   return {
     requestTime,
     startLoadTime,
