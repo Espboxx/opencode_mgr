@@ -11,8 +11,9 @@ test('Google navigation headers match the observed Chrome request shape', () => 
   assert.equal(headers['accept-language'], undefined);
   assert.equal(headers.cookie, 'GAPS=abc');
   assert.equal(headers['upgrade-insecure-requests'], '1');
-  assert.equal(headers['sec-fetch-dest'], 'document');
+  assert.equal(headers['sec-fetch-dest'], undefined);
   assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
+  assert.match(headers['X-Chrome-ID-Consistency-Request'], /device_id=/);
 });
 
 test('non-Google navigation keeps the application language default', () => {

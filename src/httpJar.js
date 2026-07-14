@@ -2,7 +2,12 @@
  * Cookie jar + undici helpers for Google / OpenAuth pure HTTP.
  */
 import { ProxyAgent, fetch as ufetch, setGlobalDispatcher, getGlobalDispatcher } from 'undici';
-import { CHROME_UA, SEC_CH_HEADERS, buildGoogleXhrHeaders } from './env.js';
+import {
+  CHROME_UA,
+  SEC_CH_HEADERS,
+  buildGoogleXhrHeaders,
+  chromeIdConsistencyHeader,
+} from './env.js';
 
 const COMMON_CCTLD_SECOND_LEVEL = new Set([
   'com',
@@ -190,7 +195,7 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
     'user-agent': CHROME_UA,
     accept:
       opts.accept ||
-      'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+      'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
     // Natural Chrome identifier/account pages do not send Accept-Language on
     // this host. Keep the old default for non-Google application hops, while
     // allowing callers to opt in explicitly when a target requires it.
@@ -199,8 +204,13 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
       : !isAccountsGoogle
         ? { 'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7' }
         : {}),
-    ...(isAccountsGoogle ? SEC_CH_HEADERS : {}),
-    ...(isNav
+    ...(isAccountsGoogle
+      ? {
+          ...SEC_CH_HEADERS,
+          'X-Chrome-ID-Consistency-Request': chromeIdConsistencyHeader(),
+        }
+      : {}),
+    ...(isNav && !isAccountsGoogle
       ? {
           'upgrade-insecure-requests': '1',
           'sec-fetch-dest': 'document',
