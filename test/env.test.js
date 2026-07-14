@@ -31,6 +31,9 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   assert.equal(window.navigator.webdriver, false);
   assert.equal(window.navigator.platform, 'Win32');
   assert.ok(window.navigator.plugins?.length >= 5);
+  assert.equal(Object.getOwnPropertyDescriptor(window.navigator, 'plugins'), undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(window.navigator, 'mimeTypes'), undefined);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window.navigator), 'plugins')?.get, 'function');
   assert.equal(typeof window.chrome.loadTimes, 'function');
   assert.equal(typeof window.chrome.csi, 'function');
   assert.equal(Object.isExtensible(window.chrome), true);
@@ -134,6 +137,8 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
   assert.equal(child.frameElement, iframe);
   assert.equal(child.length, 0);
+  assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'plugins'), undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(child.navigator, 'mimeTypes'), undefined);
   assert.notEqual(child.chrome, window.chrome);
   assert.deepEqual(Object.getOwnPropertyNames(child.chrome).sort(), [
     'csi',

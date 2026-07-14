@@ -1663,8 +1663,16 @@ export function applyChromeFingerprint(win, opts = {}) {
       /* ignore */
     }
     installPluginGetters(nav);
-    // Drop own shadow if defineNav-style wants proto-only — keep both for
-    // iframe children that inherit proto after seal.
+    // Chrome exposes these getters on Navigator.prototype only. Remove the
+    // jsdom instance shadow so own-property probes match the live realm.
+    for (const key of ["plugins", "mimeTypes"]) {
+      try {
+        const own = Object.getOwnPropertyDescriptor(nav, key);
+        if (own?.configurable) delete nav[key];
+      } catch {
+        /* ignore */
+      }
+    }
 
     // stash for spoofNativeToString
     nav.__fpPluginGetters = { get_plugins, get_mimeTypes };
@@ -3671,44 +3679,40 @@ function sealIframeChildRealm(parentWin, cw) {
       const plugins = pNav.__fpPlugins || pNav.plugins;
       const mimeTypes = pNav.__fpMimeTypes || pNav.mimeTypes;
       if (plugins) {
-        Object.defineProperty(cNav, "plugins", {
+        const get_plugins = function get_plugins() {
+          return plugins;
+        };
+        const Ctor = cw.Navigator || cNav.constructor;
+        const target = Ctor?.prototype || cNav;
+        Object.defineProperty(target, "plugins", {
           configurable: true,
           enumerable: true,
-          get: function get_plugins() {
-            return plugins;
-          },
+          get: get_plugins,
         });
+        try {
+          const own = Object.getOwnPropertyDescriptor(cNav, "plugins");
+          if (own?.configurable) delete cNav.plugins;
+        } catch {
+          /* ignore */
+        }
       }
       if (mimeTypes) {
-        Object.defineProperty(cNav, "mimeTypes", {
+        const get_mimeTypes = function get_mimeTypes() {
+          return mimeTypes;
+        };
+        const Ctor = cw.Navigator || cNav.constructor;
+        const target = Ctor?.prototype || cNav;
+        Object.defineProperty(target, "mimeTypes", {
           configurable: true,
           enumerable: true,
-          get: function get_mimeTypes() {
-            return mimeTypes;
-          },
+          get: get_mimeTypes,
         });
-      }
-      // Also patch child Navigator.prototype if present
-      try {
-        const Ctor = cw.Navigator || cNav.constructor;
-        if (Ctor?.prototype && plugins) {
-          Object.defineProperty(Ctor.prototype, "plugins", {
-            configurable: true,
-            enumerable: true,
-            get: function get_plugins() {
-              return plugins;
-            },
-          });
-          Object.defineProperty(Ctor.prototype, "mimeTypes", {
-            configurable: true,
-            enumerable: true,
-            get: function get_mimeTypes() {
-              return mimeTypes;
-            },
-          });
+        try {
+          const own = Object.getOwnPropertyDescriptor(cNav, "mimeTypes");
+          if (own?.configurable) delete cNav.mimeTypes;
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* ignore */
       }
     }
   } catch {
