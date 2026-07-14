@@ -340,13 +340,11 @@ export const MEDIA_DEVICES = [
   { deviceId: "communications", kind: "audioinput", label: "", groupId: "g1" },
 ];
 
-// Live chrome-devtools headed accounts.google.com NetworkInformation (this host):
-// puppeteer headless chrome on this host (2026-07-14): rtt 100, downlink ~1.55.
-// Older proxy-path sample used rtt 250 / downlink 0.45.
+// Current js-reverse headed Chrome oracle (2026-07-14).
 export const CONNECTION_INFO = {
   effectiveType: "4g",
-  rtt: 100,
-  downlink: 1.55,
+  rtt: 0,
+  downlink: 1.75,
   saveData: false,
   // omit type — live probe often has type undefined on some Chrome builds
 };
