@@ -394,18 +394,9 @@ export function rankBgTokenCandidates(tokens, limit = 8) {
     }
   }
   rows.sort((a, b) => a.score - b.score);
-  // Dedupe near-identical prev/body so MI does not burn 6 thrash clones
-  const out = [];
-  const sig = new Set();
-  for (const row of rows) {
-    const s =
-      (row.r52?.prev ?? 'x') + ':' + (row.r52?.bodyLen ?? 'y');
-    if (sig.has(s)) continue;
-    sig.add(s);
-    out.push(row);
-    if (out.length >= Math.max(1, limit)) break;
-  }
-  return out;
+  // prev/bodyLen describe framing, not token identity. Different ciphertexts
+  // with the same framing can carry different host digests, so preserve them.
+  return rows.slice(0, Math.max(1, limit));
 }
 
 /**

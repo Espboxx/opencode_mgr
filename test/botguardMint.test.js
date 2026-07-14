@@ -17,7 +17,7 @@ test('rankBgTokenCandidates prefers chrome-like prev/body band', () => {
   // Synthetic bang-shaped strings with embedded R52 are hard; score pure length/AAAA.
   const bad = '!' + 'A'.repeat(900);
   const better = '!' + 'AAAA' + 'B'.repeat(1700);
-  const ranked = rankBgTokenCandidates([bad, better], 4);
+  const ranked = rankBgTokenCandidates([bad, better, better], 4);
   assert.equal(ranked.length, 2);
   assert.equal(ranked[0].token, better);
   assert.ok(scoreBgToken(better) < scoreBgToken(bad));
