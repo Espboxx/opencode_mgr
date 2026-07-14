@@ -802,7 +802,6 @@ export function buildGoogleXhrHeaders({ dsh, cookie, referer, extra = {} } = {})
   }
   return {
     Accept: "*/*",
-    "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
     "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
     Origin: "https://accounts.google.com",
     Referer: "https://accounts.google.com/",

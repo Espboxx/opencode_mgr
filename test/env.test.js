@@ -38,6 +38,7 @@ test('createFingerprintEnv applies navigator/chrome surfaces', async () => {
   const hdr = buildGoogleXhrHeaders({ dsh: 'S1:2', cookie: 'a=1' });
   assert.ok(hdr['x-goog-ext-278367001-jspb']);
   assert.ok(hdr['x-goog-ext-391502476-jspb'].includes('S1:2'));
+  assert.equal(hdr['Accept-Language'], undefined);
   assert.ok(hdr['X-Chrome-ID-Consistency-Request'].includes('device_id='));
   assert.ok(chromeIdConsistencyHeader().includes('version=1'));
   assert.equal(googExtDshHeader('S9:9'), '["S9:9","lso"]');
