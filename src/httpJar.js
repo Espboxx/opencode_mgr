@@ -2,7 +2,7 @@
  * Cookie jar + undici helpers for Google / OpenAuth pure HTTP.
  */
 import { ProxyAgent, fetch as ufetch, setGlobalDispatcher, getGlobalDispatcher } from 'undici';
-import { CHROME_UA, buildGoogleXhrHeaders } from './env.js';
+import { CHROME_UA, SEC_CH_HEADERS, buildGoogleXhrHeaders } from './env.js';
 
 const COMMON_CCTLD_SECOND_LEVEL = new Set([
   'com',
@@ -190,12 +190,14 @@ export function classifyFetchSite(url, referer) {
 export async function jarFetch(jar, url, opts = {}) {
   const method = opts.method || 'GET';
   const isNav = opts.navigate !== false && method === 'GET' && !opts.contentType;
+  const isAccountsGoogle = new URL(url).hostname === 'accounts.google.com';
   const headers = {
     'user-agent': CHROME_UA,
     accept:
       opts.accept ||
       'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
     'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+    ...(isAccountsGoogle ? SEC_CH_HEADERS : {}),
     // Chrome navigation hints — consent/SetSID 401 without these on some hops
     ...(isNav
       ? {
