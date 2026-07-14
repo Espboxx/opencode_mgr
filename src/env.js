@@ -65,12 +65,10 @@ export const WINDOW_METRICS = {
   scrollY: 0,
 };
 
-// first_snap_ab (2026-07-14): chrome TL first-snap reads deviceMemory=8
-// (puppeteer/headless path that mints TL). Old 32 was from a different
-// chrome-devtools profile and produced bodyLen thrash / uicd under jsdom.
+// Current js-reverse headed Chrome oracle reports deviceMemory=32.
 export const NAV_HARDWARE = {
   hardwareConcurrency: 16,
-  deviceMemory: 8,
+  deviceMemory: 32,
   maxTouchPoints: 10,
 };
 
