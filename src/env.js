@@ -744,20 +744,18 @@ export const GOOGLE_BATCH_HEADERS = {
 };
 
 export const SEC_CH_HEADERS = {
-  "sec-ch-ua": '"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"',
+  "sec-ch-ua": '"Not;A=Brand";v="8", "Chromium";v="150", "Google Chrome";v="150"',
   "sec-ch-ua-mobile": "?0",
   "sec-ch-ua-platform": '"Windows"',
-  "sec-ch-ua-platform-version": '"15.0.0"',
+  "sec-ch-ua-platform-version": '"19.0.0"',
   "sec-ch-ua-arch": '"x86"',
   "sec-ch-ua-bitness": '"64"',
-  "sec-ch-ua-full-version": '"131.0.6778.86"',
+  "sec-ch-ua-form-factors": '"Desktop"',
+  "sec-ch-ua-full-version": '"150.0.7871.101"',
   "sec-ch-ua-full-version-list":
-    '"Chromium";v="131.0.6778.86", "Google Chrome";v="131.0.6778.86", "Not_A Brand";v="10.0.0.24"',
+    '"Not;A=Brand";v="8.0.0.0", "Chromium";v="150.0.7871.101", "Google Chrome";v="150.0.7871.101"',
   "sec-ch-ua-model": '""',
   "sec-ch-ua-wow64": "?0",
-  "sec-fetch-dest": "empty",
-  "sec-fetch-mode": "cors",
-  "sec-fetch-site": "same-origin",
 };
 
 export function mulberry32(a) {
@@ -820,6 +818,7 @@ export function buildGoogleXhrHeaders({ dsh, cookie, referer, extra = {} } = {})
     "X-Chrome-ID-Consistency-Request": chromeIdConsistencyHeader(),
     "x-goog-ext-278367001-jspb": '["GeneralOAuthFlow"]',
     "x-goog-ext-391502476-jspb": googExtDshHeader(dsh || ""),
+    ...SEC_CH_HEADERS,
     ...extra,
   };
 }
