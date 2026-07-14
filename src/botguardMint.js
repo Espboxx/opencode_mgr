@@ -699,14 +699,14 @@ export async function mintBotguardToken(pack) {
     /* ignore */
   }
 
-  // Inject session cookies if provided (GAPS / NID / etc.) so document.cookie
-  // matches the HTTP jar BotGuard may fingerprint.
-  const mintCookie =
+  // Natural Chrome exposes only OTZ to page JavaScript; __Host-GAPS/NID are
+  // HttpOnly and appear in request headers but not document.cookie. Do not
+  // leak the HTTP cookie jar into the BotGuard fingerprint realm.
+  const otzMatch =
     typeof pack.cookie === 'string' && pack.cookie.length
-      ? /(?:^|;\s*)OTZ=/.test(pack.cookie)
-        ? pack.cookie
-        : pack.cookie + '; OTZ=' + chromeOtzValue()
-      : 'OTZ=' + chromeOtzValue();
+      ? pack.cookie.match(/(?:^|;\s*)OTZ=([^;]*)/)
+      : null;
+  const mintCookie = 'OTZ=' + (otzMatch?.[1] || chromeOtzValue());
   if (mintCookie) {
     try {
       for (const part of mintCookie.split(';')) {
