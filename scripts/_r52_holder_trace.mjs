@@ -34,16 +34,33 @@ function patchHolderFactories(source) {
     pattern,
     (_match, holder, args, body, destination) => {
       count++;
+      const resultVar = args.split(",", 1)[0].trim();
       return (
         holder +
         ".concat=function(" +
         args +
-        "){return (typeof arguments[0]==\"number\"&&arguments[0]>=-255&&arguments[0]<=255)&&" +
+        "){return " +
+        resultVar +
+        "=(" +
+        body +
+        "),(typeof " +
+        resultVar +
+        "==\"number\"&&" +
+        resultVar +
+        "==" +
+        resultVar +
+        "&&" +
+        resultVar +
+        "!==Infinity&&" +
+        resultVar +
+        "!==-Infinity)&&" +
         "((globalThis.__bgHolderRows||(globalThis.__bgHolderRows=[]))" +
         "[globalThis.__bgHolderRows.length]=[" +
         holder +
-        ",arguments[0],arguments[1],arguments[2],arguments[3]])," +
-        body +
+        "," +
+        resultVar +
+        "])," +
+        resultVar +
         "}," +
         destination +
         "=" +
@@ -182,7 +199,7 @@ function collectHolderTrace(root) {
         seq: state.rows.length,
         id,
         realm: path,
-        args: raw.slice(1, 5).map(compactValue),
+        result: compactValue(raw[1]),
       });
     }
   }
