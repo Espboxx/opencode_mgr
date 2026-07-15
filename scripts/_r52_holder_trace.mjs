@@ -36,13 +36,13 @@ function patchHolderFactories(source) {
       count++;
       return (
         holder +
-        ".concat=globalThis.__bgTraceWrap(" +
-        holder +
-        ",function(" +
+        ".concat=function(" +
         args +
-        "){return" +
+        "){return globalThis.__bgTraceCall(" +
+        holder +
+        ",arguments)," +
         body +
-        "})," +
+        "}," +
         destination +
         "=" +
         holder
@@ -137,25 +137,21 @@ function installHolderTrace(win) {
     suspended: false,
   };
 
-  win.__bgTraceWrap = function traceWrap(holder, original) {
+  win.__bgTraceCall = function traceCall(holder, argsLike) {
     let id = state.holderIds.get(holder);
     if (id == null) {
       id = state.holders.length + 1;
       state.holderIds.set(holder, id);
       state.holders.push({ id, holder });
     }
-    return function tracedConcat(...args) {
-      const result = original.apply(this, args);
-      if (!state.suspended && state.rows.length < 20000) {
-        state.rows.push({
-          seq: state.rows.length,
-          id,
-          args: args.slice(0, 4).map(compactValue),
-          result: compactValue(result),
-        });
-      }
-      return result;
-    };
+    if (!state.suspended && state.rows.length < 20000) {
+      const args = Array.prototype.slice.call(argsLike, 0, 4);
+      state.rows.push({
+        seq: state.rows.length,
+        id,
+        args: args.map(compactValue),
+      });
+    }
   };
 
   return state;
