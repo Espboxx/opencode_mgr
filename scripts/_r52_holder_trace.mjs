@@ -53,7 +53,13 @@ function patchHolderFactories(source) {
         resultVar +
         "!==Infinity&&" +
         resultVar +
-        "!==-Infinity)&&" +
+        "!==-Infinity||Array.isArray(" +
+        resultVar +
+        ")&&" +
+        resultVar +
+        ".length>=8&&typeof " +
+        resultVar +
+        "[0]==\"number\")&&" +
         "((globalThis.__bgHolderRows||(globalThis.__bgHolderRows=[]))" +
         "[globalThis.__bgHolderRows.length]=[" +
         holder +
@@ -193,7 +199,9 @@ function collectHolderTrace(root) {
       if (id == null) {
         id = state.holders.length + 1;
         state.holderIds.set(holder, id);
-        state.holders.push({ id, holder, realm: path });
+        state.holders.push({ id, holder, realm: path, latest: raw[1] });
+      } else {
+        state.holders[id - 1].latest = raw[1];
       }
       state.rows.push({
         seq: state.rows.length,
@@ -210,9 +218,21 @@ function snapshotHolders(state, tokenBytes) {
   state.suspended = true;
   const snapshots = [];
   try {
-    for (const { id, holder } of state.holders) {
+    for (const { id, holder, latest } of state.holders) {
       const candidates = [];
       const seen = new Set();
+      const latestBytes = numericBytes(latest);
+      if (latestBytes) {
+        seen.add(latest);
+        candidates.push({
+          key: "<trace-result>",
+          depth: -1,
+          bytes: latestBytes,
+          prefix: commonPrefix(latestBytes, tokenBytes),
+          suffix: commonSuffix(latestBytes, tokenBytes),
+          r52At: findR52(latestBytes),
+        });
+      }
       let cursor = holder;
       let depth = 0;
       while (cursor && depth < 8) {
@@ -433,7 +453,10 @@ console.log(
     {
       source: result.source,
       token: result.token,
-      trace: result.trace,
+      trace: {
+        holders: result.trace.holders,
+        rows: result.trace.rows,
+      },
       target: result.target && {
         id: result.target.id,
         key: result.target.key,
