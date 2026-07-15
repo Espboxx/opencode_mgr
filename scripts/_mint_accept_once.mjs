@@ -28,6 +28,7 @@ const S =
   process.env.OPENCODE_SCRATCH ||
   "C:/Users/93715/AppData/Local/Temp/grok-goal-449fced5b757/implementer";
 const N = Number(process.env.OPENCODE_MINT_N || 6);
+const BROWSERINFO_STAGE = process.env.OPENCODE_BROWSERINFO_STAGE || "none";
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
 installProxy(resolveProxy());
 
@@ -102,11 +103,54 @@ async function mi(jar, tok, wiz, pageUrl) {
   return { status: res.status, ...assertMiAcceptsToken(await res.text()) };
 }
 
+async function browserInfo(jar, wiz, pageUrl) {
+  const url =
+    "https://accounts.google.com" +
+    RPC.browserInfoPath +
+    "?" +
+    new URLSearchParams({
+      "f.sid": wiz.fSid,
+      bl: wiz.bl,
+      hl: "zh-CN",
+      dsh: wiz.dsh,
+      _reqid: String(100000 + Math.floor(Math.random() * 900000)),
+      rt: "j",
+    });
+  const res = await jarFetch(jar, url, {
+    method: "POST",
+    contentType: "application/x-www-form-urlencoded;charset=UTF-8",
+    origin: "https://accounts.google.com",
+    referer: pageUrl,
+    headers: { "x-same-domain": "1" },
+    body: new URLSearchParams({
+      "f.req": JSON.stringify([
+        9,
+        1,
+        1.5,
+        [null, 2160, 3840],
+        [null, 963, 1529],
+        [1, 1, null, 1],
+        [0, 0, 0],
+      ]),
+      at: wiz.at,
+    }).toString(),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    mt: text.includes('"f.mt"'),
+  };
+}
+
 const rows = [];
 let anyTL = false;
 for (let i = 0; i < N; i++) {
   const sess = await open();
   try {
+    let bi = null;
+    if (BROWSERINFO_STAGE === "before-mint") {
+      bi = await browserInfo(sess.jar, sess.wiz, sess.pageUrl);
+    }
     const m = await mintBotguardToken({
       html: sess.html,
       pageUrl: sess.pageUrl,
@@ -118,6 +162,9 @@ for (let i = 0; i < N; i++) {
     const tok = m.token || m.full || null;
     const r = r52(tok);
     let miRes = null;
+    if (BROWSERINFO_STAGE === "after-mint") {
+      bi = await browserInfo(sess.jar, sess.wiz, sess.pageUrl);
+    }
     if (tok?.startsWith("!")) {
       miRes = await mi(sess.jar, tok, sess.wiz, sess.pageUrl);
       if (miRes.TL) anyTL = true;
@@ -131,6 +178,8 @@ for (let i = 0; i < N; i++) {
       TL: miRes?.TL ?? false,
       uicd: miRes?.uicd ?? null,
       firstAuth: miRes?.firstAuth ?? null,
+      browserInfoStage: BROWSERINFO_STAGE,
+      browserInfo: bi,
       err: m.err || null,
     };
     rows.push(row);
@@ -143,6 +192,7 @@ for (let i = 0; i < N; i++) {
         AAAA: r?.AAAA,
         TL: row.TL,
         uicd: row.uicd,
+        browserInfo: bi,
       })
     );
   } catch (e) {
