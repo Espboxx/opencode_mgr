@@ -38,9 +38,10 @@ function patchHolderFactories(source) {
         holder +
         ".concat=function(" +
         args +
-        "){return globalThis.__bgTraceCall(" +
+        "){return (globalThis.__bgHolderRows||(globalThis.__bgHolderRows=[]))" +
+        "[globalThis.__bgHolderRows.length]=[" +
         holder +
-        ",arguments)," +
+        ",arguments[0],arguments[1],arguments[2],arguments[3]]," +
         body +
         "}," +
         destination +
@@ -129,31 +130,59 @@ function compactValue(value) {
   };
 }
 
-function installHolderTrace(win) {
+function collectHolderTrace(root) {
   const state = {
     rows: [],
     holders: [],
     holderIds: new WeakMap(),
     suspended: false,
   };
-
-  win.__bgTraceCall = function traceCall(holder, argsLike) {
-    let id = state.holderIds.get(holder);
-    if (id == null) {
-      id = state.holders.length + 1;
-      state.holderIds.set(holder, id);
-      state.holders.push({ id, holder });
+  const realms = [];
+  const seenRealms = new Set();
+  const visit = (win, path) => {
+    if (!win || seenRealms.has(win)) return;
+    seenRealms.add(win);
+    realms.push({ win, path });
+    let frames = 0;
+    try {
+      frames = win.frames.length;
+    } catch {
+      return;
     }
-    if (!state.suspended && state.rows.length < 20000) {
-      const args = Array.prototype.slice.call(argsLike, 0, 4);
+    for (let i = 0; i < frames; i++) {
+      try {
+        visit(win.frames[i], `${path}.${i}`);
+      } catch {
+        /* ignore inaccessible realms */
+      }
+    }
+  };
+  visit(root, "top");
+
+  for (const { win, path } of realms) {
+    let rawRows = [];
+    try {
+      rawRows = Array.from(win.__bgHolderRows || []);
+    } catch {
+      continue;
+    }
+    for (const raw of rawRows) {
+      if (!Array.isArray(raw) || !raw[0] || state.rows.length >= 20000) continue;
+      const holder = raw[0];
+      let id = state.holderIds.get(holder);
+      if (id == null) {
+        id = state.holders.length + 1;
+        state.holderIds.set(holder, id);
+        state.holders.push({ id, holder, realm: path });
+      }
       state.rows.push({
         seq: state.rows.length,
         id,
-        args: args.map(compactValue),
+        realm: path,
+        args: raw.slice(1, 5).map(compactValue),
       });
     }
-  };
-
+  }
   return state;
 }
 
@@ -242,12 +271,23 @@ async function mintOnce(win, program) {
     }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await new Promise((resolve) => setTimeout(resolve, 1600));
 
   return await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("token snapshot timeout")), 8000);
+    const samples = [];
+    const timeout = setTimeout(
+      () =>
+        reject(
+          new Error(
+            "token snapshot timeout: " +
+              JSON.stringify(samples.slice(-6))
+          )
+        ),
+      16000
+    );
     const done = (token) => {
       const value = String(token || "");
+      samples.push({ length: value.length, head: value.slice(0, 12) });
       if (!value.startsWith("!")) return;
       clearTimeout(timeout);
       resolve(value);
@@ -278,7 +318,6 @@ const { window } = await createFingerprintEnv({
   html: shell,
   userAgent: CHROME_UA,
 });
-const trace = installHolderTrace(window);
 window.document.cookie = `OTZ=${chromeOtzValue()}; path=/`;
 
 const input = window.document.querySelector("#identifierId");
@@ -292,6 +331,7 @@ const token = await mintOnce(window, pack.program);
 const tokenBytes = decodeTokenBytes(token);
 if (!tokenBytes) throw new Error("invalid bang token");
 
+const trace = collectHolderTrace(window);
 const snapshots = snapshotHolders(trace, tokenBytes);
 snapshots.sort(
   (a, b) =>
