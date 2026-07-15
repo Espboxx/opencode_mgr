@@ -38,10 +38,11 @@ function patchHolderFactories(source) {
         holder +
         ".concat=function(" +
         args +
-        "){return (globalThis.__bgHolderRows||(globalThis.__bgHolderRows=[]))" +
+        "){return (typeof arguments[0]==\"number\"&&arguments[0]>=-255&&arguments[0]<=255)&&" +
+        "((globalThis.__bgHolderRows||(globalThis.__bgHolderRows=[]))" +
         "[globalThis.__bgHolderRows.length]=[" +
         holder +
-        ",arguments[0],arguments[1],arguments[2],arguments[3]]," +
+        ",arguments[0],arguments[1],arguments[2],arguments[3]])," +
         body +
         "}," +
         destination +
@@ -89,7 +90,9 @@ function findR52(bytes) {
 }
 
 function numericBytes(value) {
-  if (!Array.isArray(value) || value.length < 8) return null;
+  const isArray = Array.isArray(value);
+  const isView = ArrayBuffer.isView(value) && !(value instanceof DataView);
+  if ((!isArray && !isView) || value.length < 8) return null;
   const out = new Uint8Array(value.length);
   for (let i = 0; i < value.length; i++) {
     if (!Number.isFinite(value[i])) return null;
@@ -195,14 +198,22 @@ function snapshotHolders(state, tokenBytes) {
       const seen = new Set();
       let cursor = holder;
       let depth = 0;
-      while (cursor && depth < 3) {
-        let descriptors;
+      while (cursor && depth < 8) {
+        let keys;
         try {
-          descriptors = Object.getOwnPropertyDescriptors(cursor);
+          keys = Reflect.ownKeys(cursor);
         } catch {
-          descriptors = {};
+          keys = [];
         }
-        for (const [key, descriptor] of Object.entries(descriptors)) {
+        for (const rawKey of keys) {
+          const key = typeof rawKey === "symbol" ? rawKey.toString() : rawKey;
+          let descriptor;
+          try {
+            descriptor = Object.getOwnPropertyDescriptor(cursor, rawKey);
+          } catch {
+            continue;
+          }
+          if (!descriptor) continue;
           let value;
           try {
             if ("value" in descriptor) value = descriptor.value;
@@ -355,10 +366,25 @@ const result = {
     length: token.length,
     bytes: tokenBytes.length,
     r52: decodeR52(token),
+    r52AtAnyOffset: findR52(tokenBytes),
   },
   trace: {
     holders: trace.holders.length,
     rows: trace.rows.length,
+    sampleRows: trace.rows.slice(-100),
+    holderShapes: trace.holders.slice(0, 40).map(({ id, holder, realm }) => {
+      const levels = [];
+      let cursor = holder;
+      for (let depth = 0; cursor && depth < 4; depth++) {
+        try {
+          levels.push(Reflect.ownKeys(cursor).map(String));
+          cursor = Object.getPrototypeOf(cursor);
+        } catch {
+          break;
+        }
+      }
+      return { id, realm, levels };
+    }),
   },
   snapshots: snapshots.slice(0, 30).map((row) => ({
     id: row.id,
