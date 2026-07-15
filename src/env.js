@@ -4286,14 +4286,6 @@ function installBscframeIframeLoads(win) {
     (/\/_\/bscframe|bscframe/i.test(s) ||
       /accounts\.google\.com\/_\/bscframe/i.test(s));
 
-  const sealChild = (iframe) => {
-    try {
-      return sealIframeChildRealm(win, iframe.contentWindow);
-    } catch {
-      return false;
-    }
-  };
-
   // mid_iframe_detail residual: load listener order is BG bubble then our
   // capture seal — R() runs on unsealed child (dpr=1). Lazy-seal on first
   // contentWindow get so R() and post-success q=contentWindow see chrome child.
@@ -4381,8 +4373,9 @@ function installBscframeIframeLoads(win) {
             return;
           }
 
-          // Success path: seal chrome realm; collapse double ResourceLoader loads
-          sealChild(iframe);
+          // The lazy contentWindow getter performs the single child-realm seal
+          // when BotGuard first observes the frame. Avoid reading contentWindow
+          // again from the load listener, which adds a host-only access.
           if (iframe.__fpBscLoadCount > 1) {
             try {
               ev.stopImmediatePropagation();
