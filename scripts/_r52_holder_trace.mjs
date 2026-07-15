@@ -294,6 +294,23 @@ async function mintOnce(win, program) {
   if (!bg || typeof bg.a !== "function") throw new Error("botguard.a missing");
 
   let asyncSnap = null;
+  const fSignals = [];
+  const captureF = (pollIteration) => {
+    bg.f((realm, signals) => {
+      let values;
+      try {
+        values = signals == null ? null : Array.from(signals);
+      } catch {
+        values = String(signals);
+      }
+      fSignals.push({
+        pollIteration,
+        sameWindow: realm === win,
+        realmType: realm?.constructor?.name || typeof realm,
+        values,
+      });
+    });
+  };
   const emptyFns = [() => {}, () => {}, () => {}, () => {}];
   const ret = bg.a(
     program,
@@ -312,7 +329,7 @@ async function mintOnce(win, program) {
   for (let i = 0; i < 240 && typeof asyncSnap !== "function"; i++) {
     if (typeof bg.f === "function" && (i === 0 || i === 20)) {
       try {
-        bg.f(() => {});
+        captureF(i);
       } catch {
         /* keep polling */
       }
@@ -321,7 +338,7 @@ async function mintOnce(win, program) {
   }
   await new Promise((resolve) => setTimeout(resolve, 1600));
 
-  return await new Promise((resolve, reject) => {
+  const token = await new Promise((resolve, reject) => {
     const samples = [];
     const timeout = setTimeout(
       () =>
@@ -354,6 +371,7 @@ async function mintOnce(win, program) {
       reject(error);
     }
   });
+  return { token, fSignals };
 }
 
 const { patched, count: patchCount } = patchHolderFactories(pack.interpreter);
@@ -375,7 +393,8 @@ if (input) {
 }
 
 window.eval(patched);
-const token = await mintOnce(window, pack.program);
+const mint = await mintOnce(window, pack.program);
+const token = mint.token;
 const tokenBytes = decodeTokenBytes(token);
 if (!tokenBytes) throw new Error("invalid bang token");
 
@@ -405,6 +424,7 @@ const result = {
     r52: decodeR52(token),
     r52AtAnyOffset: findR52(tokenBytes),
   },
+  botguardF: mint.fSignals,
   trace: {
     holders: trace.holders.length,
     rows: trace.rows.length,
@@ -453,6 +473,7 @@ console.log(
     {
       source: result.source,
       token: result.token,
+      botguardF: result.botguardF,
       trace: {
         holders: result.trace.holders,
         rows: result.trace.rows,
