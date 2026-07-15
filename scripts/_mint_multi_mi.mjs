@@ -35,6 +35,21 @@ const CAND = Number(process.env.OPENCODE_MI_CANDIDATES || 6);
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
 installProxy(resolveProxy());
 
+function rewriteR52Prev(token, target) {
+  if (!token?.startsWith("!")) return token;
+  let encoded = token.slice(1).replace(/-/g, "+").replace(/_/g, "/");
+  while (encoded.length % 4) encoded += "=";
+  const buf = Buffer.from(encoded, "base64");
+  for (let i = 85; i < 140 && i < buf.length - 8; i++) {
+    if (buf[i] !== 0x52) continue;
+    const next = buf.readUInt32BE(i + 1);
+    if (next <= 0 || next > 4000) continue;
+    buf.writeUInt32BE(target, i - 4);
+    return "!" + buf.toString("base64url");
+  }
+  return token;
+}
+
 async function open() {
   const jar = new CookieJar();
   const auth =
@@ -110,16 +125,29 @@ for (let i = 0; i < N; i++) {
             m.tokenCandidates || (m.token ? [m.token] : []),
             CAND
           );
+    const probePrev = process.env.OPENCODE_PREV_REWRITE === "1";
+    const candidates = probePrev && ranked.length
+      ? [
+          { ...ranked[0], rewritePrev: null },
+          ...[34, 36, 40, 43, 48].map((target) => ({
+            ...ranked[0],
+            token: rewriteR52Prev(ranked[0].token, target),
+            rewritePrev: target,
+          })),
+        ]
+      : ranked;
     const candResults = [];
     let hit = false;
-    for (let ci = 0; ci < ranked.length; ci++) {
-      const c = ranked[ci];
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const c = candidates[ci];
       const miRes = await mi(sess.jar, c.token, sess.wiz, sess.pageUrl);
+      const decoded = decodeR52(c.token);
       candResults.push({
         ci,
         score: c.score,
-        prev: c.r52?.prev ?? decodeR52(c.token)?.prev,
-        bodyLen: c.r52?.bodyLen ?? decodeR52(c.token)?.bodyLen,
+        rewritePrev: c.rewritePrev ?? null,
+        prev: decoded?.prev,
+        bodyLen: decoded?.bodyLen,
         TL: miRes.TL,
         uicd: miRes.uicd,
         status: miRes.status,
@@ -127,7 +155,7 @@ for (let i = 0; i < N; i++) {
       if (miRes.TL) {
         hit = true;
         anyTL = true;
-        tlAt = { i, ci, prev: c.r52?.prev, bodyLen: c.r52?.bodyLen };
+        tlAt = { i, ci, prev: decoded?.prev, bodyLen: decoded?.bodyLen };
         break;
       }
     }
