@@ -4,7 +4,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { Window } from "happy-dom";
 import { applyChromeFingerprint, CHROME_UA } from "../src/env.js";
-import { extractBotguardPack, extractWizContext } from "../src/botguardMint.js";
+import {
+  decodeR52,
+  extractBotguardPack,
+  extractWizContext,
+} from "../src/botguardMint.js";
 import {
   CookieJar,
   resolveProxy,
@@ -49,6 +53,28 @@ const pack = extractBotguardPack(html);
 const wiz = extractWizContext(html, pageUrl);
 
 const window = new Window({ url: pageUrl });
+// happy-dom exposes these as getter-only Navigator prototype properties.
+// Pre-shadow them so applyChromeFingerprint can finish instead of aborting at
+// its assignment fallback. Keep this local until the engine proves MI-valid.
+for (const [key, value] of Object.entries({
+  credentials: {
+    get: async () => null,
+    store: async () => {},
+    create: async () => null,
+    preventSilentAccess: async () => {},
+  },
+  locks: {
+    request: async (_name, callback) => callback({}),
+    query: async () => ({ held: [], pending: [] }),
+  },
+})) {
+  Object.defineProperty(window.navigator, key, {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value,
+  });
+}
 try {
   applyChromeFingerprint(window, { userAgent: CHROME_UA });
 } catch (e) {
@@ -138,6 +164,8 @@ const out = {
   uicd: miText.includes("gf.uicd"),
   firstAuth: miText.includes("FIRST_AUTH_FACTOR"),
   len: String(token).length,
+  r52: decodeR52(token),
+  fingerprintApplied: window.__FINGERPRINT_APPLIED__ === true,
 };
 console.log(JSON.stringify(out));
 writeFileSync(SCRATCH + "/happy_dom_mint.json", JSON.stringify(out, null, 2));
