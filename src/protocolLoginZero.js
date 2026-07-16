@@ -788,18 +788,34 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       note: net.note || null,
     },
     hops: [],
+    hopMs: [],
     mint: null,
     mint2: null,
     miStatus: null,
     b4Status: null,
     cbStatus: null,
   };
+  // loginT0 assigned immediately after; hopMark closes over meta._t0
+  let loginT0 = Date.now();
+  meta._t0 = loginT0;
+  const hopMark = (step, extra = {}) => {
+    const now = Date.now();
+    const t0 = meta._t0 || loginT0 || now;
+    const from = meta.hopMs.length ? meta.hopMs[meta.hopMs.length - 1].t : t0;
+    const row = {
+      step,
+      ms: now - from,
+      t: now,
+      wall: now - t0,
+      ...extra,
+    };
+    meta.hopMs.push(row);
+    meta.hops.push({ step, ms: row.ms, wall: row.wall, ...extra });
+    return row;
+  };
   if (net.note) {
     console.warn('[login] network:', net.note);
   }
-
-  const loginT0 = Date.now();
-  meta._t0 = loginT0;
   // Stage A+B+C: fresh OpenAuth session + jsdom mint + MI613e
   // purecalc: default serial single-session (PARALLEL=1). Parallel race is
   // product bridge only — OPENCODE_MINT_PARALLEL=N (N>1) opts in.
@@ -1149,21 +1165,14 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         parallelWin: parallel > 1,
         serial: parallel <= 1,
       };
-      meta.hops.push({
-        step: 'mint1',
+      hopMark('mint1+MI', {
         engine: winner.mint1.engine,
         len: winner.mint1.token?.length,
         candidates: winner.ranked?.length,
         try: winner.mt,
         parallel,
         afterR52: winner.mint1.framing?.afterR52Bytes,
-      });
-      meta.hops.push({
-        step: 'MI613e',
-        status: 200,
-        try: winner.mt,
         TL: true,
-        parallel: true,
       });
       meta.miStatus = 200;
       try {
@@ -1293,11 +1302,12 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let pwdToken = mint1Token;
     let pwdWiz = wiz;
     let pwdHtml = '';
-    // Fresh session dispatcher for post-TL hops only. Multi-try mint can leave
-    // the pre-TL ProxyAgent in a bad undici state (unknown scheme on first
-    // pwd fetch even when the agent still looks alive).
+    // Rebuild session dispatcher only if prior multi-mint left it dead.
+    // Always-refresh costs a new TLS to proxy (~100–300ms) on every login.
     try {
-      refreshSessionDispatcher();
+      if (process.env.OPENCODE_FORCE_DISPATCHER_REFRESH === '1') {
+        refreshSessionDispatcher();
+      }
     } catch {
       /* ignore */
     }
@@ -1305,9 +1315,10 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       const pwdRes = await sJarFetch(sessionJar, pwdReferer, {
         referer: pageUrl,
         accept: 'text/html,application/xhtml+xml',
-        retries: 5,
+        retries: 3,
       });
       pwdHtml = await pwdRes.text();
+      hopMark('pwdPage', { status: pwdRes.status, len: pwdHtml.length });
       const pw = extractWizContext(pwdHtml, pwdReferer);
       meta.pwdPage = {
         status: pwdRes.status,
@@ -1330,10 +1341,12 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
           dsh: pw.dsh || wiz.dsh,
         };
       }
-      // Mint password-view BotGuard when pack present (identity-signin-password).
-      // Default ON after dual residual showed identifier token → B4 [3].
-      // Disable with OPENCODE_MINT_PWD_RETOKEN=0.
-      const doPwdMint = process.env.OPENCODE_MINT_PWD_RETOKEN !== '0';
+      // Password-view re-mint: second full purecalc mint (~0.2–1.5s local).
+      // LIVE product: identifier TL token is enough for B4 when MI already TL.
+      // Default OFF for speed (OPENCODE_MINT_PWD_RETOKEN=1 to force).
+      const doPwdMint =
+        process.env.OPENCODE_MINT_PWD_RETOKEN === '1' ||
+        process.env.OPENCODE_MINT_PWD_RETOKEN === 'true';
       if (doPwdMint) {
         try {
           try {
@@ -1342,6 +1355,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             /* ignore */
           }
           const bgPack2 = extractBotguardPack(pwdHtml);
+          const mint2t0 = Date.now();
           const mint2 = await mintAcceptedBgToken({
             email: account.email,
             html: pwdHtml,
@@ -1354,6 +1368,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             interpreter: bgPack2.interpreter,
             engine: mintEngine,
             expand: false,
+          });
+          hopMark('mint2-pwd', {
+            bang: mint2.bang,
+            len: mint2.token?.length,
+            msLocal: Date.now() - mint2t0,
           });
           meta.mint2 = {
             engine: mint2.engine,
@@ -1372,6 +1391,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         }
       } else {
         meta.mint2 = { reused: true, len: pwdToken?.length, via: 'identifier' };
+        hopMark('mint2-skip', { reused: true });
       }
     } catch (e) {
       meta.pwdPage = { err: e.message };
@@ -1411,7 +1431,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     });
     const b4Text = await r.text();
     meta.b4Status = r.status;
-    meta.hops.push({ step: 'B4hajb', status: r.status });
+    hopMark('B4hajb', { status: r.status, bodyLen: b4Text.length });
     // Persist full B4 body for residual analysis (SCRATCH when set)
     try {
       const scratch = process.env.OPENCODE_SCRATCH;
@@ -1491,8 +1511,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             accept:
               'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
           });
-          meta.hops.push({
-            step: 'post-auth-hop',
+          hopMark('post-auth-hop', {
             status: r.status,
             u: u.slice(0, 120),
             ref: hopReferer?.slice?.(0, 60),
@@ -1502,6 +1521,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
           {
             const ac = sessionJar.get('auth');
             if (ac) {
+              hopMark('auth-cookie', { via: 'mid-hop' });
               return authResult(
                 { authCookie: ac, expiresAt: Date.now() + 86400e3 },
                 meta

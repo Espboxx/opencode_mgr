@@ -221,10 +221,15 @@ function makeDispatcher(proxy) {
     throw new Error('installProxy: proxy must be http(s) URL, got ' + uri.slice(0, 40));
   }
   try {
+    // Keep-alive pool: login does many sequential Google hops; reuse TLS to proxy.
     return new ProxyAgent({
       uri,
       requestTls: { rejectUnauthorized: true },
       connect: { timeout: 15_000 },
+      connections: 32,
+      pipelining: 1,
+      keepAliveTimeout: 60_000,
+      keepAliveMaxTimeout: 120_000,
     });
   } catch {
     return new ProxyAgent(uri);

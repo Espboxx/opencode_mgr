@@ -98,6 +98,11 @@ if (process.env.OPENCODE_PURECALC_POST_EXPAND === undefined) {
 if (process.env.OPENCODE_PURECALC_INVM === undefined) {
   process.env.OPENCODE_PURECALC_INVM = '0';
 }
+// Password-page second BotGuard mint: off by default (identifier TL token for B4).
+// Opt-in OPENCODE_MINT_PWD_RETOKEN=1 if B4 rejects without pwd-view token.
+if (process.env.OPENCODE_MINT_PWD_RETOKEN === undefined) {
+  process.env.OPENCODE_MINT_PWD_RETOKEN = '0';
+}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SESSIONS_FILE = join(__dirname, '..', 'accounts.json');
