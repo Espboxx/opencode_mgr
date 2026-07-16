@@ -1,253 +1,146 @@
-/**
- * Natural Chrome mint: load AccountsSignInUi fully, type email, snap botguard
- * via live window.botguard — then undici MI. Proves whether Chrome still gets TL
- * on this account/program era.
- */
-import { readFileSync, writeFileSync } from "node:fs";
-import puppeteer from "puppeteer";
-import {
-  CookieJar,
-  resolveProxy,
-  installProxy,
-  jarFetch,
-  absUrl,
-  batchUrl,
-  batchBody,
-  googleBatch,
-} from "../src/httpJar.js";
-import { extractBotguardPack, extractWizContext } from "../src/botguardMint.js";
-import {
-  assertMiAcceptsToken,
-  buildMi613eParams,
-} from "../src/protocolLoginZero.js";
-import { CHROME_UA, OPENAUTH, RPC } from "../src/env.js";
+import puppeteer from "puppeteer-core";
+import { writeFileSync, readFileSync } from "node:fs";
+import { decodeBangToken } from "../src/bgTokenCodec.js";
+import { OPENAUTH, CHROME_UA } from "../src/env.js";
 import { parseAccounts } from "../src/accountParser.js";
+import { assertMiAcceptsToken } from "../src/protocolLoginZero.js";
 
-const S =
-  "C:/Users/93715/AppData/Local/Temp/grok-goal-449fced5b757/implementer";
+const S = process.env.OPENCODE_SCRATCH ||
+  "C:/Users/93715/AppData/Local/Temp/grok-goal-ffe91a76823c/implementer";
+const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
-installProxy(resolveProxy());
-
-function analyze(tok) {
-  if (!tok?.startsWith("!")) return { err: "no bang", head: String(tok).slice(0, 40) };
-  let b = tok.slice(1).replace(/-/g, "+").replace(/_/g, "/");
-  while (b.length % 4) b += "=";
-  const buf = Buffer.from(b, "base64");
-  for (let i = 85; i < 130 && i < buf.length - 8; i++) {
-    if (buf[i] === 0x52) {
-      return {
-        len: tok.length,
-        hasAAAA: tok.includes("AAAA"),
-        r52: {
-          at: i,
-          prev: buf.readUInt32BE(i - 4),
-          next: buf[i + 1],
-        },
-      };
-    }
-  }
-  return { len: tok.length, hasAAAA: tok.includes("AAAA") };
-}
 
 const browser = await puppeteer.launch({
+  executablePath: CHROME,
   headless: "new",
   args: [
     "--disable-blink-features=AutomationControlled",
     "--proxy-server=http://127.0.0.1:7897",
+    "--no-sandbox",
+    "--window-size=1529,963",
   ],
 });
+const page = await browser.newPage();
+await page.setUserAgent(CHROME_UA);
+await page.setViewport({ width: 1529, height: 963, deviceScaleFactor: 1.5 });
+await page.evaluateOnNewDocument(() => {
+  Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+});
 
-let out = {};
-try {
-  const page = await browser.newPage();
-  await page.setUserAgent(CHROME_UA);
-  await page.setViewport({ width: 1525, height: 904, deviceScaleFactor: 1.5 });
-  await page.evaluateOnNewDocument(() => {
-    Object.defineProperty(navigator, "webdriver", { get: () => undefined });
-  });
+const mis = [];
+const client = await page.createCDPSession();
+await client.send("Network.enable");
+await client.send("Fetch.enable", {
+  patterns: [
+    { urlPattern: "*batchexecute*", requestStage: "Request" },
+    { urlPattern: "*batchexecute*", requestStage: "Response" },
+  ],
+});
+const pending = new Map();
 
-  const authUrl =
-    OPENAUTH.authorizeBase + "nat" + Math.random().toString(36).slice(2);
-  await page.goto(authUrl, { waitUntil: "networkidle2", timeout: 90000 });
-  await page.waitForSelector('a[href*="/google/authorize"]', { timeout: 15000 });
-  await Promise.all([
-    page
-      .waitForNavigation({ waitUntil: "domcontentloaded", timeout: 90000 })
-      .catch(() => {}),
-    page.click('a[href*="/google/authorize"]'),
-  ]);
-  await page.waitForSelector("#identifierId", { visible: true, timeout: 60000 });
-
-  // Wait natural botguard from AccountsSignInUi
-  for (let i = 0; i < 60; i++) {
-    const ok = await page.evaluate(
-      () => !!(window.botguard && typeof window.botguard.a === "function")
-    );
-    if (ok) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-
-  await page.click("#identifierId", { clickCount: 3 });
-  await page.keyboard.press("Backspace");
-  await page.type("#identifierId", acc.email, { delay: 18 });
-  await new Promise((r) => setTimeout(r, 1500));
-
-  const mint = await page.evaluate(async () => {
-    const html = document.documentElement.innerHTML;
-    // find longest bfkj program
-    let best = null;
-    for (const key of ["ds:4", "ds:3", "ds:2"]) {
-      const marker = "key: '" + key + "'";
-      let idx = 0;
-      while (true) {
-        const start = html.indexOf(marker, idx);
-        if (start < 0) break;
-        const chunk = html.slice(start, start + 300000);
-        const dataStart = chunk.indexOf("data:");
-        if (dataStart < 0) {
-          idx = start + 5;
-          continue;
-        }
-        const dataPart = chunk.slice(dataStart + 5);
-        const end = dataPart.indexOf(", sideChannel");
-        if (end <= 0) {
-          idx = start + 5;
-          continue;
-        }
-        try {
-          const data = new Function(
-            "return (" + dataPart.slice(0, end) + ")"
-          )();
-          const walk = (node) => {
-            if (!node) return;
-            if (Array.isArray(node)) {
-              if (node[0] === "bfkj" && typeof node[4] === "string" && node[4].length > 500) {
-                if (!best || node[4].length > best.program.length) {
-                  best = {
-                    program: node[4],
-                    prefix: node[4].slice(0, 4),
-                    len: node[4].length,
-                    key,
-                  };
-                }
-              }
-              for (const c of node) walk(c);
-            }
-          };
-          walk(data);
-        } catch {
-          /* next */
-        }
-        idx = start + 5;
-      }
-    }
-    if (!best) return { err: "no program" };
-    const bg = window.botguard;
-    if (!bg?.a) return { err: "no botguard.a", keys: Object.keys(window).filter((k) => /bot|bg/i.test(k)) };
-
-    const emptyFns = [() => {}, () => {}, () => {}, () => {}];
-    const token = await new Promise((resolve) => {
-      const t = setTimeout(() => resolve(null), 16000);
-      let snap = null;
-      try {
-        bg.a(
-          best.program,
-          (s) => {
-            snap = s;
-          },
-          true,
-          undefined,
-          () => {},
-          [[], []],
-          "",
-          false,
-          emptyFns
-        );
-      } catch (e) {
-        clearTimeout(t);
-        resolve({ err: e.message });
-        return;
-      }
-      setTimeout(() => {
-        if (typeof snap === "function") {
-          snap((t2) => {
-            clearTimeout(t);
-            resolve(String(t2));
-          }, [null, null, null, null]);
-        } else clearTimeout(t), resolve(null);
-      }, 5500);
-    });
-
-    return {
-      token,
-      prefix: best.prefix,
-      programLen: best.len,
-      keys: Object.keys(bg),
-      pageUrl: location.href,
-      cookie: document.cookie,
-    };
-  });
-
-  // Also grab HTML for wiz via undici jar path for MI
-  const jar = new CookieJar();
-  // seed cookies from page
-  const cookies = await page.cookies();
-  for (const c of cookies) {
-    try {
-      jar.set(
-        c.name + "=" + c.value,
-        "https://" + (c.domain || "accounts.google.com").replace(/^\./, "")
-      );
-    } catch {
-      /* ignore */
-    }
-  }
-
-  const pageUrl = mint.pageUrl || (await page.url());
-  const html = await page.content();
-  const wiz = extractWizContext(html, pageUrl);
-  const pack = extractBotguardPack(html);
-
-  let mi = { err: "no token" };
-  if (typeof mint.token === "string" && mint.token.startsWith("!")) {
-    const p = buildMi613eParams({
-      email: acc.email,
-      bgToken: mint.token,
-      wiz,
-    });
-    const url = batchUrl({
-      rpcids: RPC.email,
-      sourcePath: RPC.sourceIdentifier,
-      fSid: wiz.fSid,
-      bl: wiz.bl,
-      dsh: wiz.dsh,
-      hl: "zh-CN",
-    });
-    const body = batchBody(RPC.email, p, wiz.at);
-    const res = await googleBatch(jar, {
-      url,
-      dsh: wiz.dsh,
-      body,
-      referer: pageUrl,
-    });
-    mi = { status: res.status, ...assertMiAcceptsToken(await res.text()) };
-  }
-
-  out = {
-    method: "chrome-natural-botguard",
-    mint: {
-      err: mint.err,
-      prefix: mint.prefix || pack.program?.slice(0, 4),
-      programLen: mint.programLen || pack.program?.length,
-      keys: mint.keys,
-      tok: analyze(mint.token),
-      tokenHead: typeof mint.token === "string" ? mint.token.slice(0, 40) : null,
-    },
-    mi,
-  };
-} finally {
-  await browser.close().catch(() => {});
+function extractTok(post) {
+  if (!post) return null;
+  // urlencoded f.req may contain bang token
+  let s = post;
+  try {
+    s = decodeURIComponent(post);
+  } catch {}
+  const m = s.match(/(![A-Za-z0-9_-]{400,})/);
+  return m ? m[1] : null;
 }
 
-writeFileSync(S + "/chrome_natural_mi.json", JSON.stringify(out, null, 2));
-console.log(JSON.stringify(out, null, 2));
+client.on("Fetch.requestPaused", async (ev) => {
+  const url = ev.request?.url || "";
+  const post = ev.request?.postData || "";
+  try {
+    if (ev.responseStatusCode != null) {
+      const meta = pending.get(ev.requestId) || {};
+      try {
+        const body = await client.send("Fetch.getResponseBody", {
+          requestId: ev.requestId,
+        });
+        const text = body.base64Encoded
+          ? Buffer.from(body.body, "base64").toString("utf8")
+          : body.body;
+        if (meta.isMi || /MI613e/.test(text) || /FIRST_AUTH|TL|uicd|gf\.uicd/.test(text)) {
+          const accept = assertMiAcceptsToken(text);
+          const tok = meta.token;
+          const d = tok ? decodeBangToken(tok) : null;
+          const row = {
+            TL: !!accept.TL,
+            uicd: !!accept.uicd,
+            tlValue: accept.tlValue || null,
+            mid8: d?.mid5_48?.slice(0, 16),
+            midFull: d?.mid5_48,
+            fs: d?.fieldStart,
+            prev: d?.r52?.prev,
+            body: d?.r52?.bodyLen,
+            next: d?.r52?.next,
+            layout: !!d?.chromeFieldLayout,
+            midEq: !!d?.midEqChromePrefix,
+            overshoot: d?.overshoot,
+            bodyHead: d?.r52?.bodyHead,
+            marker: d?.r52?.marker,
+            afterR52: d?.afterR52Bytes,
+            r52at: d?.r52?.at,
+            tokLen: tok?.length,
+            token: tok,
+            head: text.slice(0, 200).replace(/\s+/g, " "),
+          };
+          mis.push(row);
+          console.log(JSON.stringify({
+            stage: "resp", TL: row.TL, uicd: row.uicd, mid8: row.mid8,
+            fs: row.fs, prev: row.prev, body: row.body, layout: row.layout,
+          }));
+          if (row.TL && tok) {
+            writeFileSync(S + "/chrome_natural_tl.json", JSON.stringify(row, null, 2));
+          }
+        }
+      } catch {}
+      await client.send("Fetch.continueRequest", { requestId: ev.requestId });
+      return;
+    }
+    const isMi = /rpcids=MI613e|MI613e/.test(url + post) || post.includes("MI613e");
+    const token = extractTok(post);
+    pending.set(ev.requestId, { isMi, token });
+    if (token) {
+      const d = decodeBangToken(token);
+      console.log(JSON.stringify({
+        stage: "req", isMi, mid8: d?.mid5_48?.slice(0, 16),
+        fs: d?.fieldStart, prev: d?.r52?.prev, body: d?.r52?.bodyLen,
+        layout: d?.chromeFieldLayout, midEq: d?.midEqChromePrefix, tokLen: token.length,
+      }));
+    }
+    await client.send("Fetch.continueRequest", { requestId: ev.requestId });
+  } catch {
+    try { await client.send("Fetch.continueRequest", { requestId: ev.requestId }); } catch {}
+  }
+});
+
+const authUrl = OPENAUTH.authorizeBase + "n2" + Math.random().toString(36).slice(2);
+await page.goto(authUrl, { waitUntil: "networkidle2", timeout: 90000 });
+const gl = await page.waitForSelector('a[href*="/google/authorize"]', { timeout: 15000 });
+await Promise.all([
+  page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 90000 }).catch(() => {}),
+  gl.click(),
+]);
+await page.waitForSelector("#identifierId", { visible: true, timeout: 45000 });
+await new Promise((r) => setTimeout(r, 1500));
+await page.click("#identifierId");
+await page.keyboard.type(acc.email, { delay: 15 });
+await new Promise((r) => setTimeout(r, 400));
+const next = await page.$("#identifierNext");
+if (next) await next.click();
+else await page.keyboard.press("Enter");
+await new Promise((r) => setTimeout(r, 15000));
+await browser.close();
+
+writeFileSync(S + "/chrome_natural_mi.json", JSON.stringify({
+  anyTL: mis.some((m) => m.TL),
+  mis: mis.map(({ token, ...r }) => r),
+}, null, 2));
+console.log("DONE", JSON.stringify({
+  n: mis.length,
+  anyTL: mis.some((m) => m.TL),
+  best: mis.find((m) => m.TL) || mis[0] || null,
+}));

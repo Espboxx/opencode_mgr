@@ -8,16 +8,151 @@ import { mapPool } from './processUtil.js';
 import { parseAccounts } from './accountParser.js';
 import { readFileSync, existsSync } from 'node:fs';
 
+// Electron GUI: purecalc only (jsdom + in-VM chrome-band seal). No Chromium mint.
+if (!process.env.OPENCODE_LOGIN_MODE) {
+  process.env.OPENCODE_LOGIN_MODE = 'purecalc';
+}
+// Reject legacy pure/chrome mode if user still has it in env
+{
+  const m = (process.env.OPENCODE_LOGIN_MODE || '').toLowerCase();
+  if (m === 'pure' || m === 'browser' || m === 'manual' || m === 'chrome') {
+    process.env.OPENCODE_LOGIN_MODE = 'purecalc';
+  }
+}
+if (!process.env.OPENCODE_MINT_ENGINE) {
+  process.env.OPENCODE_MINT_ENGINE = 'purecalc';
+}
+// No Chromium fallback path remains.
+process.env.OPENCODE_LOGIN_NO_FALLBACK = '1';
+delete process.env.OPENCODE_LOGIN_FALLBACK;
+
+// ── Login defaults (product purecalc LIVE 2026-07-17) ──
+// Research path: single snap @150, COLLECT=550, MULTI=0, ST0_MS=1 → dual bothFull
+// + mint-MI ≥80% stable (w2/w3). Do NOT force MULTI=1 / long COLLECT (layout thrash).
+// OPENCODE_MINT_FAST=1 restores sub-second single-try path.
+const _fast =
+  process.env.OPENCODE_MINT_FAST === '1' ||
+  process.env.OPENCODE_MINT_FAST === 'true';
+if (process.env.OPENCODE_MINT_TL_TRIES === undefined) {
+  // purecalc first-try TL often ~70–90%; parallel race covers residual.
+  // Fewer serial tries once PARALLEL is high (wall ≈ 1 mint + OAuth).
+  process.env.OPENCODE_MINT_TL_TRIES = _fast ? '1' : '8';
+}
+// Parallel OAuth+mint+MI race. Wall-clock ≈ one try when any worker hits TL.
+// Cap 32 via env. Set 1 for pure serial.
+// Default 3 (not 6/8): each worker is full OAuth+jsdom mint — too many thrash
+// CPU and can *raise* wall time. Profile: mint~1.5s oauth~1.5s; parallel=3 enough.
+if (process.env.OPENCODE_MINT_PARALLEL === undefined) {
+  process.env.OPENCODE_MINT_PARALLEL = _fast ? '1' : '3';
+}
+// Single-snap product usually 1 cand; 3 is enough without serial MI thrash.
+if (process.env.OPENCODE_MI_CANDIDATES === undefined) {
+  process.env.OPENCODE_MI_CANDIDATES = '3';
+}
+// Product framing band (applyPureCalcEnvDefaults same values if unset).
+if (process.env.OPENCODE_MINT_SNAP_OFFSETS === undefined) {
+  process.env.OPENCODE_MINT_SNAP_OFFSETS = '150';
+}
+if (process.env.BOTGUARD_COLLECT_MS === undefined) {
+  process.env.BOTGUARD_COLLECT_MS = '550';
+}
+if (process.env.OPENCODE_MINT_SNAP_AFTER_15_MS === undefined) {
+  process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = '100';
+}
+// Multi-snap thrash kills layout (product default OFF). Opt-in research only.
+if (process.env.OPENCODE_MINT_MULTI === undefined) {
+  process.env.OPENCODE_MINT_MULTI = '0';
+}
+if (process.env.OPENCODE_MINT_ALL_CANDIDATES === undefined) {
+  process.env.OPENCODE_MINT_ALL_CANDIDATES = '0';
+}
+if (process.env.OPENCODE_MINT_FIRST_SNAP_ONLY === undefined) {
+  process.env.OPENCODE_MINT_FIRST_SNAP_ONLY = '1';
+}
+if (process.env.OPENCODE_MINT_COLLECT_PAD === undefined) {
+  process.env.OPENCODE_MINT_COLLECT_PAD = '1';
+}
+if (process.env.OPENCODE_MINT_TIMER_PAD === undefined) {
+  process.env.OPENCODE_MINT_TIMER_PAD = '0';
+}
+// setTimeout.0→1 (chrome st0×0); ST0_RIC kills fullGate — keep off.
+if (process.env.OPENCODE_ST0_MS === undefined) {
+  process.env.OPENCODE_ST0_MS = '1';
+}
+if (process.env.OPENCODE_ST0_RIC === undefined) {
+  process.env.OPENCODE_ST0_RIC = '0';
+}
+if (process.env.OPENCODE_BSC_LOAD_MS === undefined) {
+  process.env.OPENCODE_BSC_LOAD_MS = '140';
+}
+// Minimal shell default (LIVE n20 TL=20/20, mean mint ~270ms). Full 1.2MB
+// identifier HTML is research opt-in only (OPENCODE_MINT_FULL_HTML=1).
+if (process.env.OPENCODE_MINT_FULL_HTML === undefined) {
+  process.env.OPENCODE_MINT_FULL_HTML = '0';
+}
+if (process.env.OPENCODE_PURECALC_POST_EXPAND === undefined) {
+  process.env.OPENCODE_PURECALC_POST_EXPAND = '0'; // post-mint XOR kills TL
+}
+// In-VM afterR52 PRNG pad hits length metrics but usually invalidates seal content.
+// Chrome cold TL can be compact (afterR52~1100, prev~43, body~30). Prefer real seal.
+if (process.env.OPENCODE_PURECALC_INVM === undefined) {
+  process.env.OPENCODE_PURECALC_INVM = '0';
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SESSIONS_FILE = join(__dirname, '..', 'accounts.json');
 const ACCOUNTS_TXT = join(__dirname, '..', '测试账号.txt');
 /** 全部刷新时的并发上限：纯 HTTP 约 400ms/账号，3 路兼顾速度与对端压力 */
 const REFRESH_CONCURRENCY = 3;
-/** 协议登录并发（headless chrome，不宜过高） */
-const LOGIN_CONCURRENCY = 1;
+/** 协议登录并发：purecalc 无 Chromium；批量导入默认 3 路（设 OPENCODE_LOGIN_CONCURRENCY） */
+const LOGIN_CONCURRENCY = Math.max(
+  1,
+  Number(process.env.OPENCODE_LOGIN_CONCURRENCY || 3)
+);
 
 let records = []; // AccountRecord[]
 let isRefreshing = false;
+let isLoggingIn = false;
+
+/** Active protocol login mode shown in GUI. purecalc | zero */
+function resolveLoginMode() {
+  const raw = (process.env.OPENCODE_LOGIN_MODE || 'purecalc').toLowerCase();
+  if (raw === 'zero' || raw === 'zero-browser') return 'zero';
+  return 'purecalc';
+}
+
+function loginModeLabel(mode = resolveLoginMode()) {
+  if (mode === 'zero') return 'zero（jsdom compact，无浏览器进程）';
+  return 'purecalc（shell mint · s150/c550 · 无 Chromium）';
+}
+
+function getLoginConfig() {
+  const mode = resolveLoginMode();
+  return {
+    mode,
+    label: loginModeLabel(mode),
+    fallback: false,
+    accountsTxt: ACCOUNTS_TXT,
+    accountsTxtExists: existsSync(ACCOUNTS_TXT),
+    // product mint knobs (read-only for UI / debug)
+    knobs: {
+      SNAP: process.env.OPENCODE_MINT_SNAP_OFFSETS || '150',
+      COLLECT: process.env.BOTGUARD_COLLECT_MS || '550',
+      MULTI: process.env.OPENCODE_MINT_MULTI || '0',
+      ST0_MS: process.env.OPENCODE_ST0_MS || '1',
+      TIMER_PAD: process.env.OPENCODE_MINT_TIMER_PAD || '0',
+      COLLECT_PAD: process.env.OPENCODE_MINT_COLLECT_PAD || '1',
+      FULL_HTML: process.env.OPENCODE_MINT_FULL_HTML || '0',
+      TL_TRIES: process.env.OPENCODE_MINT_TL_TRIES || '8',
+      PARALLEL: process.env.OPENCODE_MINT_PARALLEL || '3',
+      MI_CANDS: process.env.OPENCODE_MI_CANDIDATES || '3',
+    },
+  };
+}
+
+function pushStatus(text) {
+  win()?.webContents.send('status', String(text || ''));
+}
 
 function loadAll() {
   records = loadSessions(SESSIONS_FILE);
@@ -77,27 +212,69 @@ async function fetchOneHttp(authCookie, workspaceId) {
 }
 
 /**
- * 有 password → 协议自动登录；否则有头手动。
+ * 协议自动登录（purecalc/pure/zero）。必须有 email + password。
+ * @param {object} record
+ * @param {{ force?: boolean }} [opts] force=true 忽略未过期 session（重登）
  */
-async function ensureSession(record) {
-  if (record.session && !isExpired(record.session)) return record.session;
-  const challenge = () =>
-    push({
-      ...record,
-      status: '需手动验证',
-      lastError: '请在弹出窗口完成 Google 验证',
-    });
-  let result;
-  if (record.email && record.password && !/^\(添加中|^\(未知/.test(record.email)) {
-    result = await loginAccount(
-      { email: record.email, password: record.password },
-      { onManualChallenge: challenge }
-    );
-  } else {
-    result = await loginAccount({ onManualChallenge: challenge });
+async function ensureSession(record, opts = {}) {
+  if (!opts.force && record.session && !isExpired(record.session)) {
+    return record.session;
   }
-  const { authCookie, expiresAt } = result;
+  if (
+    !record.email ||
+    !record.password ||
+    /^\(添加中|^\(未知/.test(record.email)
+  ) {
+    throw new Error('协议登录需要已保存的 email 与 password');
+  }
+  const mode = resolveLoginMode();
+  pushStatus(`登录中 · ${loginModeLabel(mode)} · ${record.email}`);
+  const result = await loginAccount(
+    { email: record.email, password: record.password },
+    {
+      mode,
+      mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 8),
+      mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 3),
+      onProgress: (p) => {
+        const par =
+          p?.parallel && p.parallel > 1 ? ` ×${p.parallel}` : '';
+        if (p?.phase === 'mint') {
+          pushStatus(
+            `铸 token · ${p.try}/${p.tries}${par} · ${record.email}` +
+              (p.afterR52 != null ? ` · afterR52=${p.afterR52}` : '')
+          );
+        } else if (p?.phase === 'mi') {
+          pushStatus(
+            `MI613e · ${p.try}/${p.tries}${par}` +
+              (p.TL ? ' · TL' : p.uicd ? ' · uicd' : '') +
+              ` · ${record.email}`
+          );
+        }
+      },
+    }
+  );
+  const { authCookie, expiresAt, meta } = result;
   record.session = { authCookie, expiresAt };
+  record.loginMode = mode;
+  if (meta && typeof meta === 'object') {
+    record.lastLoginMeta = {
+      mode: meta.mode || mode,
+      mintEngine: meta.mintEngine || meta.mode,
+      miStatus: meta.miStatus,
+      b4Status: meta.b4Status,
+      cbStatus: meta.cbStatus,
+      ms: meta.ms,
+      mintParallel: meta.mintParallel,
+      mint: meta.mint
+        ? {
+            engine: meta.mint.engine,
+            len: meta.mint.len,
+            try: meta.mint.try,
+            afterR52: meta.mint.afterR52,
+          }
+        : undefined,
+    };
+  }
   persist();
   return record.session;
 }
@@ -130,18 +307,24 @@ async function doFetchOne(record, { announce = true } = {}) {
   push(record);
 }
 
-async function doLoginOne(record) {
+async function doLoginOne(record, { force = true } = {}) {
   record.status = '登录中';
+  record.lastError = undefined;
   push(record);
   try {
-    await ensureSession(record);
+    if (force) record.session = undefined;
+    await ensureSession(record, { force: true });
     record.status = '在线';
+    record.lastError = undefined;
     push(record);
+    pushStatus(`登录成功 · ${record.email || ''} · 拉取额度…`);
     await doFetchOne(record);
+    pushStatus('');
   } catch (e) {
     record.status = '失败';
     record.lastError = e.message;
     push(record);
+    pushStatus(`登录失败 · ${record.email || ''} · ${e.message || e}`);
   }
 }
 
@@ -162,22 +345,23 @@ function findRecord(idOrEmail) {
 }
 
 /**
- * 添加账号：
- * - ipc `add-account` 无参 → 有头手动登录（兼容旧 UI）
- * - ipc `add-account` 传 {email,password} → 协议自动登录
+ * 添加账号（协议 only）：
+ * - ipc `add-account` 传 {email,password} → purecalc/pure/zero 协议登录
  * - ipc `import-accounts-txt` → 从 测试账号.txt 批量协议登录
  */
 async function addAccount(account) {
-  const hasCreds = account?.email && account?.password;
-  const placeholder = hasCreds ? account.email : `(添加中) ${Date.now()}`;
+  if (!account?.email || !account?.password) {
+    throw new Error('协议登录需要 email 与 password');
+  }
+  const mode = resolveLoginMode();
   const rec = {
     id: newRecordId(),
-    email: placeholder,
-    password: hasCreds ? account.password : undefined,
+    email: account.email,
+    password: account.password,
     status: '登录中',
   };
   // 同 email 已存在则复用行
-  const existing = hasCreds ? records.find((r) => r.email === account.email) : null;
+  const existing = records.find((r) => r.email === account.email) || null;
   const target = existing || rec;
   if (!existing) {
     records.push(rec);
@@ -186,33 +370,74 @@ async function addAccount(account) {
     target.password = account.password;
     target.status = '登录中';
     target.lastError = undefined;
+    target.session = undefined;
     push(target);
   }
   try {
-    const challenge = () =>
-      push({
-        ...target,
-        status: '需手动验证',
-        lastError: '请在弹出窗口完成 Google 验证',
-      });
-    let result;
-    if (hasCreds) {
-      result = await loginAccount(
-        { email: account.email, password: account.password },
-        { onManualChallenge: challenge }
-      );
-    } else {
-      result = await loginAccount({ onManualChallenge: challenge });
+    pushStatus(`协议登录 · ${loginModeLabel(mode)} · ${account.email}`);
+    const result = await loginAccount(
+      { email: account.email, password: account.password },
+      {
+        mode,
+        mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 8),
+        mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 3),
+        onProgress: (p) => {
+          const par =
+            p?.parallel && p.parallel > 1 ? ` ×${p.parallel}` : '';
+          if (p?.phase === 'mint') {
+            pushStatus(
+              `铸 token · ${p.try}/${p.tries}${par} · ${account.email}` +
+                (p.afterR52 != null ? ` · afterR52=${p.afterR52}` : '')
+            );
+          } else if (p?.phase === 'mi') {
+            pushStatus(
+              `MI613e · ${p.try}/${p.tries}${par}` +
+                (p.TL ? ' · TL' : p.uicd ? ' · uicd' : '') +
+                ` · ${account.email}`
+            );
+          }
+        },
+      }
+    );
+    target.session = {
+      authCookie: result.authCookie,
+      expiresAt: result.expiresAt,
+    };
+    target.loginMode = mode;
+    if (result.meta && typeof result.meta === 'object') {
+      target.lastLoginMeta = {
+        mode: result.meta.mode || mode,
+        mintEngine: result.meta.mintEngine || result.meta.mode,
+        miStatus: result.meta.miStatus,
+        b4Status: result.meta.b4Status,
+        cbStatus: result.meta.cbStatus,
+        ms: result.meta.ms,
+        mint: result.meta.mint
+          ? {
+              engine: result.meta.mint.engine,
+              len: result.meta.mint.len,
+              try: result.meta.mint.try,
+              afterR52: result.meta.mint.afterR52,
+            }
+          : undefined,
+      };
     }
-    target.session = { authCookie: result.authCookie, expiresAt: result.expiresAt };
     target.status = '在线';
+    target.lastError = undefined;
     push(target);
+    const ms =
+      result.meta && typeof result.meta.ms === 'number'
+        ? Math.round(result.meta.ms) + 'ms'
+        : '';
+    pushStatus(
+      `登录成功 · ${target.email}${ms ? ' · ' + ms : ''} · 拉取额度…`
+    );
     await doFetchOne(target);
     const realEmail = target.dashboard && target.dashboard.email;
     if (realEmail) target.email = realEmail;
-    else if (!hasCreds) target.email = `(未知) ${Date.now()}`;
     push(target);
     persist();
+    pushStatus('');
   } catch (e) {
     if (!existing) {
       records = records.filter((r) => r !== target);
@@ -224,13 +449,17 @@ async function addAccount(account) {
       push(target);
       persist();
     }
-    if (
-      !/取消|cancel|target closed|session closed|browser.*closed|browser has been closed/i.test(
-        e.message || ''
-      )
-    ) {
-      console.error('addAccount 失败:', e.message);
-    }
+    const detail =
+      e?.cause != null
+        ? String(e.message || e) +
+          (e.cause?.code ? ' · ' + e.cause.code : '') +
+          (e.cause?.message && e.cause.message !== e.message
+            ? ' · ' + e.cause.message
+            : '')
+        : String(e.message || e);
+    pushStatus(`登录失败 · ${detail}`);
+    console.error('addAccount 失败:', detail);
+    if (e?.cause) console.error('addAccount cause:', e.cause);
     throw e;
   }
 }
@@ -241,33 +470,51 @@ async function importFromTxt() {
   }
   const list = parseAccounts(readFileSync(ACCOUNTS_TXT, 'utf8'));
   if (!list.length) throw new Error('测试账号.txt 无有效账号');
-  await mapPool(list, LOGIN_CONCURRENCY, async (acc) => {
-    try {
-      await addAccount(acc);
-    } catch (e) {
-      console.error('import', acc.email, e.message);
-    }
-  });
+  const mode = resolveLoginMode();
+  isLoggingIn = true;
+  pushStatus(
+    `批量协议登录 · ${loginModeLabel(mode)} · ${list.length} 个账号`
+  );
+  try {
+    let done = 0;
+    await mapPool(list, LOGIN_CONCURRENCY, async (acc) => {
+      try {
+        pushStatus(
+          `批量协议登录 · ${loginModeLabel(mode)} · ${++done}/${list.length} · ${acc.email}`
+        );
+        await addAccount(acc);
+      } catch (e) {
+        console.error('import', acc.email, e.message);
+      }
+    });
+  } finally {
+    isLoggingIn = false;
+    pushStatus('');
+  }
   return publicList();
 }
 
 ipcMain.handle('get-accounts', () => publicList());
+ipcMain.handle('get-login-config', () => getLoginConfig());
 ipcMain.handle('login-one', async (_e, idOrEmail) => {
   const r = findRecord(idOrEmail);
-  if (r) await doLoginOne(r);
+  if (r) await doLoginOne(r, { force: true });
+  return publicList();
 });
 ipcMain.handle('refresh-all', async () => {
   await refreshAll();
+  return publicList();
 });
 ipcMain.handle('refresh-one', async (_e, idOrEmail) => {
   const r = findRecord(idOrEmail);
   if (r) await doFetchOne(r);
+  return publicList();
 });
 ipcMain.handle('add-account', async (_e, account) => {
   try {
-    await addAccount(account || undefined);
+    await addAccount(account);
   } catch {
-    /* 已在 addAccount 内处理 UI/日志 */
+    /* 已在 addAccount 内处理 UI/日志；错误回传给 renderer */
   }
   return publicList();
 });
@@ -283,8 +530,7 @@ ipcMain.handle('login-protocol', async (_e, idOrEmail) => {
     push(r);
     return publicList();
   }
-  r.session = undefined;
-  await doLoginOne(r);
+  await doLoginOne(r, { force: true });
   return publicList();
 });
 ipcMain.handle('delete-one', async (_e, idOrEmail) => {
@@ -315,6 +561,22 @@ app.whenReady().then(() => {
     },
   });
   bw.loadFile(join(__dirname, '..', 'renderer', 'index.html'));
+  // Warm jsdom / fingerprint stack once so first purecalc mint is not cold (~1.4s→~0.2s).
+  (async () => {
+    try {
+      const { createFingerprintEnv } = await import('./env.js');
+      const { window: w } = await createFingerprintEnv({
+        html: '<!doctype html><html><body></body></html>',
+      });
+      try {
+        w.close?.();
+      } catch {
+        /* ignore */
+      }
+    } catch {
+      /* ignore warm failures */
+    }
+  })();
   // 启动即用已有 session 有限并发抓数据
   (async () => {
     const targets = records.filter((r) => r.session && !isExpired(r.session));

@@ -10,13 +10,16 @@
   <header>
     <div class="title-block">
       <h1>OpenCode Go 账号管理</h1>
+      <p class="mode-line">
+        <span id="login-mode-badge" class="mode-badge" title="协议登录模式">purecalc</span>
+        <span id="login-mode-desc" class="mode-desc">purecalc s150/c550 ST0_MS（无 Chromium）</span>
+      </p>
       <p id="status-bar" class="status-bar" hidden></p>
     </div>
     <div class="actions">
-      <button id="btn-add-account" type="button">添加账号(手动)</button>
-      <button id="btn-add-protocol" type="button">协议添加</button>
-      <button id="btn-import-txt" type="button">导入测试账号</button>
-      <button id="btn-refresh-all" type="button" class="primary">全部刷新</button>
+      <button id="btn-add-protocol" type="button" class="primary" title="邮箱+密码，协议自动登录（purecalc，无 Chromium）">协议添加</button>
+      <button id="btn-import-txt" type="button" title="从 测试账号.txt 批量协议登录">导入测试账号</button>
+      <button id="btn-refresh-all" type="button">全部刷新</button>
     </div>
   </header>
   <div class="table-wrap">

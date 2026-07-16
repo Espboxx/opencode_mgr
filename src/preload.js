@@ -2,12 +2,14 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getAccounts: () => ipcRenderer.invoke('get-accounts'),
+  /** @returns {Promise<{mode:string,label:string,fallback:boolean,accountsTxt:string,accountsTxtExists:boolean}>} */
+  getLoginConfig: () => ipcRenderer.invoke('get-login-config'),
   loginOne: (email) => ipcRenderer.invoke('login-one', email),
   refreshAll: () => ipcRenderer.invoke('refresh-all'),
   refreshOne: (email) => ipcRenderer.invoke('refresh-one', email),
-  /** @param {{email?:string,password?:string}|undefined} account 有账密则协议自动登录，否则有头手动 */
+  /** @param {{email:string,password:string}} account 协议自动登录（pure/zero） */
   addAccount: (account) => ipcRenderer.invoke('add-account', account),
-  /** 从 测试账号.txt 批量协议登录 */
+  /** 从 测试账号.txt 批量协议登录（默认 pure：Chrome mint + undici） */
   importAccountsTxt: () => ipcRenderer.invoke('import-accounts-txt'),
   loginProtocol: (email) => ipcRenderer.invoke('login-protocol', email),
   deleteOne: (email) => ipcRenderer.invoke('delete-one', email),
@@ -21,5 +23,10 @@ contextBridge.exposeInMainWorld('api', {
     const handler = (_e, list) => cb(list);
     ipcRenderer.on('update-all', handler);
     return () => ipcRenderer.removeListener('update-all', handler);
+  },
+  onStatus: (cb) => {
+    const handler = (_e, text) => cb(text);
+    ipcRenderer.on('status', handler);
+    return () => ipcRenderer.removeListener('status', handler);
   },
 });

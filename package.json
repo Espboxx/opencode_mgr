@@ -5,18 +5,24 @@
   "main": "src/main.js",
   "scripts": {
     "test": "node --test test/**/*.test.js",
-    "start": "electron ."
+    "start": "electron .",
+    "login:purecalc": "node scripts/login-purecalc.mjs",
+    "login:protocol": "node scripts/login-protocol.mjs",
+    "login:mint-accept": "node scripts/_mint_accept_once.mjs",
+    "login:purecalc-dual": "node scripts/_shipped_fresh_dual_login.mjs",
+    "test:purecalc": "node --test test/bgTokenCodec.test.js test/bgEcdhSeal.test.js test/bgPureCalcMint.test.js test/purecalcShippedPath.test.js test/zeroBrowserEntry.test.js",
+    "login:purecalc-mint": "node scripts/_purecalc_mint_accept.mjs",
+    "login:purecalc-hunt": "node scripts/_tl_then_full_login.mjs"
   },
   "devDependencies": {
-    "electron": "^30.0.0",
-    "puppeteer": "^23.0.0"
+    "electron": "^30.0.0"
   },
   "dependencies": {
     "bgutils-js": "^3.2.0",
     "canvas": "^3.2.3",
     "gl": "^8.1.6",
-    "jsdom": "^29.1.1",
+    "jsdom": "26.1.0",
     "node-web-audio-api": "^2.0.0",
-    "undici": "^8.7.0"
+    "undici": "6.21.3"
   }
 }

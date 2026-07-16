@@ -1,107 +1,72 @@
 /**
- * Decode bang tokens: chrome live mint vs jsdom mint, compare structure.
- * Also mint jsdom with forced long warm before a().
+ * Diff bang-token binary structure: Chrome natural MI token vs jsdom mint.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import puppeteer from "puppeteer";
+import { writeFileSync, readFileSync } from "node:fs";
+import { CHROME_UA, OPENAUTH } from "../src/env.js";
+import { parseAccounts } from "../src/accountParser.js";
 import {
   CookieJar,
   resolveProxy,
   installProxy,
   jarFetch,
   absUrl,
-  batchUrl,
-  batchBody,
-  googleBatch,
 } from "../src/httpJar.js";
 import {
   extractBotguardPack,
-  extractWizContext,
   mintBotguardToken,
+  decodeR52,
 } from "../src/botguardMint.js";
-import {
-  assertMiAcceptsToken,
-  buildMi613eParams,
-} from "../src/protocolLoginZero.js";
-import {
-  createFingerprintEnv,
-  OPENAUTH,
-  RPC,
-  CHROME_UA,
-} from "../src/env.js";
-import { parseAccounts } from "../src/accountParser.js";
 
-const S =
-  "C:/Users/93715/AppData/Local/Temp/grok-goal-01f64fa3363a/implementer";
-const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
+const EMAIL = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0].email;
 installProxy(resolveProxy());
+const OUT = "research/zero_probe/token_struct_diff.json";
 
-function decodeBang(tok) {
-  if (!tok || tok[0] !== "!") return null;
+function decodeAll(tok) {
+  if (!tok?.startsWith("!")) return null;
   let b = tok.slice(1).replace(/-/g, "+").replace(/_/g, "/");
   while (b.length % 4) b += "=";
-  try {
-    return Buffer.from(b, "base64");
-  } catch {
-    return null;
+  const buf = Buffer.from(b, "base64");
+  const tags = [];
+  for (let i = 0; i < buf.length - 5; i++) {
+    const t = buf[i];
+    if (t !== 0x52 && t !== 0x0a && t !== 0x12 && t !== 0x22 && t !== 0x2a)
+      continue;
+    const len = buf.readUInt32BE(i + 1);
+    if (len <= 0 || len > 4000 || i + 5 + Math.min(len, 64) > buf.length)
+      continue;
+    tags.push({
+      at: i,
+      tag: "0x" + t.toString(16),
+      len,
+      head: buf
+        .subarray(i + 5, Math.min(i + 5 + 12, buf.length))
+        .toString("hex"),
+    });
+    if (tags.length > 30) break;
   }
-}
-
-function analyze(tok, label) {
-  const buf = decodeBang(tok);
-  if (!buf) return { label, err: "decode" };
-  // look for printable markers
-  const ascii = buf.toString("latin1");
-  const markers = [];
-  for (const m of [
-    "AAAA",
-    "gBB34",
-    "AEABEAr",
-    "NAAZw",
-    "PAAQe",
-    "identity",
-  ]) {
-    if (tok.includes(m) || ascii.includes(m)) markers.push(m);
-  }
-  // byte histogram entropy
-  const hist = new Array(256).fill(0);
-  for (const x of buf) hist[x]++;
-  let ent = 0;
-  for (const c of hist) {
-    if (!c) continue;
-    const p = c / buf.length;
-    ent -= p * Math.log2(p);
-  }
+  const hex = buf.toString("hex");
   return {
-    label,
     len: tok.length,
     bytes: buf.length,
-    head: tok.slice(0, 48),
-    headHex: buf.subarray(0, 24).toString("hex"),
-    midHex: buf.subarray(Math.floor(buf.length / 2), Math.floor(buf.length / 2) + 16).toString("hex"),
-    tailHex: buf.subarray(buf.length - 16).toString("hex"),
-    entropy: Math.round(ent * 1000) / 1000,
-    markers,
-    zeroRuns: (ascii.match(/\0{4,}/g) || []).length,
+    head16: buf.subarray(0, 16).toString("hex"),
+    tail16: buf.subarray(-16).toString("hex"),
+    r52: decodeR52(tok),
+    markerAt: (() => {
+      const m = hex.indexOf("6801077e004b");
+      return m >= 0 ? m / 2 : -1;
+    })(),
+    aaaaAt: tok.indexOf("AAAA"),
+    tags,
   };
 }
 
-// Chrome token from live page file if present
-let chromeTok = null;
-try {
-  const live = JSON.parse(readFileSync(S + "/chrome_live_mint.json", "utf8"));
-  chromeTok = live.token || live.head;
-  if (live.token) chromeTok = live.token;
-} catch {}
-try {
-  const live2 = JSON.parse(readFileSync(S + "/chrome_inpage_mint2.json", "utf8"));
-  if (live2.token) chromeTok = live2.token;
-} catch {}
-
-// Fresh session + jsdom mint
+// --- jsdom ---
 const jar = new CookieJar();
-const authUrl = OPENAUTH.authorizeBase + "td" + Math.random().toString(36).slice(2);
-let r = await jarFetch(jar, authUrl);
-r = await jarFetch(jar, OPENAUTH.googleAuthorize, { referer: authUrl });
+const auth =
+  OPENAUTH.authorizeBase + "ld" + Math.random().toString(36).slice(2);
+let r = await jarFetch(jar, auth);
+r = await jarFetch(jar, OPENAUTH.googleAuthorize, { referer: auth });
 let loc = absUrl(OPENAUTH.googleAuthorize, r.headers.get("location"));
 r = await jarFetch(jar, loc);
 loc = absUrl(loc, r.headers.get("location"));
@@ -116,65 +81,141 @@ while (loc && r.status >= 300 && r.status < 400) {
 const html = await r.text();
 pageUrl = loc || pageUrl;
 const pack = extractBotguardPack(html);
-const wiz = extractWizContext(html, pageUrl);
-pack.pageUrl = pageUrl;
-pack.email = acc.email;
-pack.html = html;
-pack.cookie = jar.header(pageUrl);
+const mint = await mintBotguardToken({
+  html,
+  pageUrl,
+  email: EMAIL,
+  jar,
+  program: pack.program,
+  interpreter: pack.interpreter,
+});
+const jTok = mint.token;
+const jDec = decodeAll(jTok);
+console.log(
+  "jsdom",
+  JSON.stringify(
+    {
+      prog: pack.program?.slice(0, 8),
+      len: jDec?.len,
+      bytes: jDec?.bytes,
+      r52: jDec?.r52,
+      tagsN: jDec?.tags?.length,
+      tagLens: jDec?.tags?.map((t) => t.tag + ":" + t.len),
+    },
+    null,
+    2
+  )
+);
 
-process.env.BOTGUARD_COLLECT_MS = "8000";
-const mint = await mintBotguardToken(pack);
+// --- chrome natural ---
+const browser = await puppeteer.launch({
+  headless: "new",
+  args: [
+    "--disable-blink-features=AutomationControlled",
+    "--proxy-server=http://127.0.0.1:7897",
+  ],
+});
+const page = await browser.newPage();
+await page.setUserAgent(CHROME_UA);
+await page.setViewport({ width: 1529, height: 963, deviceScaleFactor: 1.5 });
+await page.evaluateOnNewDocument(() => {
+  Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+});
+const client = await page.createCDPSession();
+await client.send("Fetch.enable", {
+  patterns: [{ urlPattern: "*batchexecute*", requestStage: "Request" }],
+});
+let cTok = null;
+client.on("Fetch.requestPaused", async (ev) => {
+  try {
+    const post = ev.request?.postData || "";
+    if (post.includes("MI613e") && !cTok) {
+      const fr = JSON.parse(new URLSearchParams(post).get("f.req"));
+      const inner = JSON.parse(fr[0][0][1]);
+      cTok = inner?.[37]?.[2]?.[0]?.[1];
+    }
+    await client.send("Fetch.continueRequest", { requestId: ev.requestId });
+  } catch {
+    try {
+      await client.send("Fetch.continueRequest", { requestId: ev.requestId });
+    } catch {
+      /* ignore */
+    }
+  }
+});
+try {
+  const authUrl =
+    OPENAUTH.authorizeBase + "ldc" + Math.random().toString(36).slice(2);
+  await page.goto(authUrl, { waitUntil: "networkidle2", timeout: 90000 });
+  const gl = await page.waitForSelector('a[href*="/google/authorize"]', {
+    timeout: 15000,
+  });
+  await Promise.all([
+    page
+      .waitForNavigation({ waitUntil: "domcontentloaded", timeout: 90000 })
+      .catch(() => {}),
+    gl.click(),
+  ]);
+  await page.waitForSelector("#identifierId", {
+    visible: true,
+    timeout: 60000,
+  });
+  for (let i = 0; i < 40; i++) {
+    if (
+      await page.evaluate(
+        () => !!(window.botguard && typeof window.botguard.a === "function")
+      )
+    )
+      break;
+    await new Promise((x) => setTimeout(x, 250));
+  }
+  await page.type("#identifierId", EMAIL, { delay: 18 });
+  await new Promise((x) => setTimeout(x, 1200));
+  const next =
+    (await page.$("#identifierNext button")) ||
+    (await page.$("#identifierNext"));
+  if (next) {
+    await Promise.all([
+      page
+        .waitForNavigation({ waitUntil: "networkidle2", timeout: 45000 })
+        .catch(() => {}),
+      next.click(),
+    ]);
+  } else {
+    await page.keyboard.press("Enter");
+    await page
+      .waitForNavigation({ waitUntil: "networkidle2", timeout: 45000 })
+      .catch(() => {});
+  }
+  await new Promise((x) => setTimeout(x, 2000));
+} finally {
+  await browser.close().catch(() => {});
+}
+
+const cDec = decodeAll(cTok);
+console.log(
+  "chrome",
+  JSON.stringify(
+    {
+      len: cDec?.len,
+      bytes: cDec?.bytes,
+      r52: cDec?.r52,
+      tagsN: cDec?.tags?.length,
+      tagLens: cDec?.tags?.map((t) => t.tag + ":" + t.len),
+    },
+    null,
+    2
+  )
+);
 
 const out = {
-  chrome: chromeTok ? analyze(chromeTok, "chrome_saved") : null,
-  jsdom: mint.token ? analyze(mint.token, "jsdom") : { err: "no mint", attempts: mint.attempts },
-  programLen: pack.program.length,
-  programHead: pack.program.slice(0, 40),
+  email: EMAIL,
+  prog: pack.program?.slice(0, 8),
+  jsdom: jDec,
+  chrome: cDec,
+  jHead: jTok?.slice(0, 80),
+  cHead: cTok?.slice(0, 80),
+  deltaBytes: (cDec?.bytes || 0) - (jDec?.bytes || 0),
 };
-
-if (mint.token?.startsWith("!")) {
-  const miParams = buildMi613eParams({
-    email: acc.email,
-    bgToken: mint.token,
-    wiz,
-  });
-  const miUrl = batchUrl({
-    rpcids: RPC.email,
-    sourcePath: RPC.sourceIdentifier,
-    fSid: wiz.fSid,
-    bl: wiz.bl,
-    dsh: wiz.dsh,
-    hl: "zh-CN",
-  });
-  const miBody = batchBody(RPC.email, miParams, wiz.at);
-  const miRes = await googleBatch(jar, {
-    url: miUrl,
-    dsh: wiz.dsh,
-    body: miBody,
-    referer: pageUrl,
-  });
-  out.mi = { ...assertMiAcceptsToken(await miRes.text()), status: miRes.status };
-}
-
-// binary prefix compare if both
-if (chromeTok && mint.token) {
-  const a = decodeBang(chromeTok);
-  const b = decodeBang(mint.token);
-  if (a && b) {
-    let i = 0;
-    const n = Math.min(a.length, b.length);
-    while (i < n && a[i] === b[i]) i++;
-    out.binary = {
-      divergeAt: i,
-      sharedPrefixBytes: i,
-      chromeBytes: a.length,
-      jsdomBytes: b.length,
-      chromePrefix: a.subarray(0, 32).toString("hex"),
-      jsdomPrefix: b.subarray(0, 32).toString("hex"),
-    };
-  }
-}
-
-writeFileSync(S + "/token_struct_diff.json", JSON.stringify(out, null, 2));
-console.log(JSON.stringify(out, null, 2));
-process.exit(out.mi?.TL ? 0 : 1);
+writeFileSync(OUT, JSON.stringify(out, null, 2));
+console.log("deltaBytes", out.deltaBytes, "wrote", OUT);

@@ -4,32 +4,87 @@
 const tbody = document.getElementById('tbody');
 const keyPanel = document.getElementById('key-panel');
 const statusBar = document.getElementById('status-bar');
+const modeBadge = document.getElementById('login-mode-badge');
+const modeDesc = document.getElementById('login-mode-desc');
 let records = [];
 let busy = false;
+let liveStatus = '';
+/** @type {{mode:string,label:string,fallback:boolean}|null} */
+let loginConfig = null;
 
-function setBusy(v) {
+function setBusy(v, msg) {
   busy = v;
-  document.getElementById('btn-refresh-all').disabled = v;
+  const btns = ['btn-refresh-all', 'btn-add-protocol', 'btn-import-txt'];
+  for (const id of btns) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = v;
+  }
   if (statusBar) {
     if (v) {
       statusBar.hidden = false;
-      statusBar.textContent = '全部刷新中…';
+      statusBar.classList.add('live');
+      statusBar.textContent = msg || liveStatus || '处理中…';
     } else {
+      statusBar.classList.remove('live');
+      liveStatus = '';
       updateStatusBar();
     }
   }
 }
 
+function setLiveStatus(text) {
+  liveStatus = text || '';
+  if (!statusBar) return;
+  if (liveStatus) {
+    statusBar.hidden = false;
+    statusBar.classList.add('live');
+    statusBar.textContent = liveStatus;
+  } else if (!busy) {
+    statusBar.classList.remove('live');
+    updateStatusBar();
+  }
+}
+
+function applyLoginConfig(cfg) {
+  loginConfig = cfg || null;
+  if (!cfg) return;
+  if (modeBadge) {
+    modeBadge.textContent = cfg.mode || 'purecalc';
+    modeBadge.className = 'mode-badge mode-' + (cfg.mode || 'purecalc');
+    const k = cfg.knobs || {};
+    modeBadge.title =
+      'OPENCODE_LOGIN_MODE=' +
+      (cfg.mode || 'purecalc') +
+      (cfg.fallback ? ' · FALLBACK=1' : ' · NO_FALLBACK') +
+      (k.SNAP
+        ? ` · snap=${k.SNAP} c=${k.COLLECT} st0ms=${k.ST0_MS} multi=${k.MULTI}`
+        : '');
+  }
+  if (modeDesc) {
+    const k = cfg.knobs;
+    modeDesc.textContent = k
+      ? `${cfg.label || 'purecalc'} · snap${k.SNAP}/c${k.COLLECT} · ST0_MS=${k.ST0_MS} · TL×${k.TL_TRIES}∥${k.PARALLEL}`
+      : cfg.label || '';
+  }
+  updateStatusBar();
+}
+
 function updateStatusBar() {
-  if (!statusBar || busy) return;
+  if (!statusBar || busy || liveStatus) return;
   const n = records.length;
   const online = records.filter((r) => r.status === '在线').length;
-  const failed = records.filter((r) => r.status === '失败' || r.status === '在线(数据失败)').length;
+  const failed = records.filter(
+    (r) => r.status === '失败' || r.status === '在线(数据失败)'
+  ).length;
+  const mode = (loginConfig && loginConfig.mode) || 'purecalc';
   statusBar.hidden = false;
+  statusBar.classList.remove('live');
   if (!n) {
-    statusBar.textContent = '暂无账号，点击「添加账号」';
+    statusBar.textContent = `暂无账号 · 协议模式 ${mode} · 点「协议添加」或「导入测试账号」`;
   } else {
-    statusBar.textContent = `${n} 个账号 · ${online} 在线${failed ? ` · ${failed} 异常` : ''}`;
+    statusBar.textContent = `${n} 个账号 · ${online} 在线${
+      failed ? ` · ${failed} 异常` : ''
+    } · 登录模式 ${mode}`;
   }
 }
 
@@ -64,7 +119,6 @@ function rowClass(r) {
   if (r.status === '刷新中' || r.status === '登录中') return 'busy';
   if (r.status === '失败' || (r.status || '').startsWith('需')) return 'failed';
   if (r.status === '在线(数据失败)') return 'warn-row';
-  if (r.status === '需手动验证') return 'manual';
   return '';
 }
 
@@ -131,27 +185,36 @@ function upsert(rec) {
   render();
 }
 
-document.getElementById('btn-add-account').onclick = () => window.api.addAccount();
 document.getElementById('btn-add-protocol').onclick = async () => {
-  const email = window.prompt('Google 邮箱');
+  const mode = (loginConfig && loginConfig.mode) || 'purecalc';
+  const email = window.prompt('Google 邮箱（协议自动登录）');
   if (!email) return;
   const password = window.prompt('密码');
   if (!password) return;
-  setBusy(true);
+  setBusy(true, `协议登录 · ${mode} · ${email.trim()}`);
   try {
-    records = (await window.api.addAccount({ email: email.trim(), password })) || records;
+    records =
+      (await window.api.addAccount({
+        email: email.trim(),
+        password,
+      })) || records;
     render();
+  } catch (e) {
+    window.alert(e.message || String(e));
   } finally {
     setBusy(false);
   }
 };
 document.getElementById('btn-import-txt').onclick = async () => {
-  if (!window.confirm('从 测试账号.txt 批量协议登录？\n（headless，需本机代理可访问 Google）')) return;
-  setBusy(true);
-  if (statusBar) {
-    statusBar.hidden = false;
-    statusBar.textContent = '协议导入登录中…';
+  const mode = (loginConfig && loginConfig.label) || 'purecalc（jsdom 纯算 + undici）';
+  if (
+    !window.confirm(
+      `从 测试账号.txt 批量协议登录？\n\n模式：${mode}\n需本机代理可访问 Google（默认 127.0.0.1:7897）`
+    )
+  ) {
+    return;
   }
+  setBusy(true, '批量协议登录…');
   try {
     records = (await window.api.importAccountsTxt()) || records;
     render();
@@ -162,12 +225,12 @@ document.getElementById('btn-import-txt').onclick = async () => {
   }
 };
 document.getElementById('btn-refresh-all').onclick = async () => {
-  setBusy(true);
+  setBusy(true, '全部刷新中…');
   try {
-    await window.api.refreshAll();
+    records = (await window.api.refreshAll()) || records;
+    render();
   } finally {
     setBusy(false);
-    render();
   }
 };
 
@@ -177,8 +240,26 @@ tbody.addEventListener('click', async (e) => {
   const key = b.dataset.key;
   const act = b.dataset.act;
   const r = findByKey(key);
-  if (act === 'login') window.api.loginOne(key);
-  else if (act === 'refresh') window.api.refreshOne(key);
+  if (act === 'login') {
+    const mode = (loginConfig && loginConfig.mode) || 'purecalc';
+    setBusy(true, `重登 · ${mode} · ${(r && r.email) || key}`);
+    try {
+      records = (await window.api.loginOne(key)) || records;
+      render();
+    } catch (err) {
+      window.alert(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  } else if (act === 'refresh') {
+    setBusy(true, `刷新 · ${(r && r.email) || key}`);
+    try {
+      records = (await window.api.refreshOne(key)) || records;
+      render();
+    } finally {
+      setBusy(false);
+    }
+  }
   else if (act === 'keys') showKeys(key);
   else if (act === 'note') {
     const cur = (r && r.note) || '';
@@ -233,6 +314,47 @@ function showKeys(key) {
 }
 
 (async () => {
+  try {
+    if (typeof window.api.getLoginConfig === 'function') {
+      applyLoginConfig(await window.api.getLoginConfig());
+    } else {
+      applyLoginConfig({
+        mode: 'purecalc',
+        label: 'purecalc（s150/c550 ST0_MS · 无 Chromium）',
+        knobs: {
+          SNAP: '150',
+          COLLECT: '550',
+          MULTI: '0',
+          ST0_MS: '1',
+          TIMER_PAD: '0',
+          COLLECT_PAD: '1',
+          FULL_HTML: '0',
+          TL_TRIES: '8',
+          PARALLEL: '3',
+          MI_CANDS: '3',
+        },
+        fallback: false,
+      });
+    }
+  } catch {
+    applyLoginConfig({
+      mode: 'purecalc',
+      label: 'purecalc（shell mint · s150/c550 · 无 Chromium）',
+      knobs: {
+        SNAP: '150',
+        COLLECT: '550',
+        MULTI: '0',
+        ST0_MS: '1',
+        TIMER_PAD: '0',
+        COLLECT_PAD: '1',
+        FULL_HTML: '0',
+        TL_TRIES: '8',
+        PARALLEL: '3',
+        MI_CANDS: '3',
+      },
+      fallback: false,
+    });
+  }
   records = await window.api.getAccounts();
   render();
   window.api.onUpdate(upsert);
@@ -240,4 +362,7 @@ function showKeys(key) {
     records = list;
     render();
   });
+  if (typeof window.api.onStatus === 'function') {
+    window.api.onStatus((text) => setLiveStatus(text));
+  }
 })();

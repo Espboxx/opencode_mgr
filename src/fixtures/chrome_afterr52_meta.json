@@ -1,0 +1,15 @@
+{
+  "source": "securebox_args_capture.json",
+  "tokenLen": 2524,
+  "bytes": 1892,
+  "r52": {
+    "at": 95,
+    "prev": 31,
+    "next": 36,
+    "bodyLen": 30,
+    "marker": "6801077e004b"
+  },
+  "streamLen": 1756,
+  "streamHead": "aa67010c323ecf052452d3ceb91d3b7f",
+  "midPrefix": "cd00067082979e50"
+}

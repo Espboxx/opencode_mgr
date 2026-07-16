@@ -1,7 +1,13 @@
 /**
  * Cookie jar + undici helpers for Google / OpenAuth pure HTTP.
  */
-import { ProxyAgent, fetch as ufetch, setGlobalDispatcher, getGlobalDispatcher } from 'undici';
+import {
+  Agent,
+  ProxyAgent,
+  fetch as ufetch,
+  setGlobalDispatcher,
+  getGlobalDispatcher,
+} from 'undici';
 import {
   CHROME_UA,
   SEC_CH_HEADERS,
@@ -146,6 +152,9 @@ export class CookieJar {
   }
 }
 
+/** Default local Clash/V2Ray HTTP port used when no env proxy is set. */
+export const DEFAULT_PROXY = 'http://127.0.0.1:7897';
+
 export function resolveProxy() {
   if (process.env.OPENCODE_NO_PROXY === '1' || process.env.OPENCODE_NO_PROXY === 'true') {
     return null;
@@ -156,16 +165,235 @@ export function resolveProxy() {
     process.env.HTTP_PROXY ||
     process.env.https_proxy ||
     process.env.http_proxy ||
-    'http://127.0.0.1:7897';
+    DEFAULT_PROXY;
   if (!raw || raw === '0' || raw === 'off') return null;
   return raw;
 }
 
-export function installProxy(proxy) {
-  if (!proxy) return null;
-  const prev = getGlobalDispatcher();
-  setGlobalDispatcher(new ProxyAgent(proxy));
+/**
+ * Enrich undici TypeError("fetch failed") with cause code/message.
+ * Electron GUI previously only showed "fetch failed" — useless for proxy debug.
+ */
+export function formatFetchError(err, url) {
+  const parts = [];
+  const msg = err?.message || String(err || 'fetch failed');
+  parts.push(msg);
+  const c = err?.cause;
+  if (c) {
+    if (c.code) parts.push(String(c.code));
+    if (c.syscall) parts.push(String(c.syscall));
+    if (c.address) parts.push(String(c.address) + (c.port != null ? ':' + c.port : ''));
+    if (c.message && c.message !== msg) parts.push(String(c.message));
+    if (Array.isArray(c.errors)) {
+      for (const sub of c.errors.slice(0, 3)) {
+        if (sub?.code) parts.push(String(sub.code));
+        else if (sub?.message) parts.push(String(sub.message));
+      }
+    }
+  }
+  if (url) {
+    try {
+      parts.push(new URL(url).host);
+    } catch {
+      /* ignore */
+    }
+  }
+  // de-dupe while preserving order
+  const seen = new Set();
+  const uniq = [];
+  for (const p of parts) {
+    const s = String(p).trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    uniq.push(s);
+  }
+  return uniq.join(' · ');
+}
+
+/** Sticky dispatcher for jarFetch — avoid relying on undici global after long mint. */
+let _activeDispatcher = null;
+let _activeProxyKey = null;
+
+function makeDispatcher(proxy) {
+  if (!proxy) return new Agent({ connect: { timeout: 15_000 } });
+  const uri = String(proxy).trim();
+  if (!/^https?:\/\//i.test(uri)) {
+    throw new Error('installProxy: proxy must be http(s) URL, got ' + uri.slice(0, 40));
+  }
+  try {
+    return new ProxyAgent({
+      uri,
+      requestTls: { rejectUnauthorized: true },
+      connect: { timeout: 15_000 },
+    });
+  } catch {
+    return new ProxyAgent(uri);
+  }
+}
+
+/**
+ * Active undici dispatcher used by jarFetch/googleBatch.
+ * Prefer this over getGlobalDispatcher() which can become destroyed.
+ */
+export function getActiveDispatcher() {
+  if (_activeDispatcher) return _activeDispatcher;
+  try {
+    return getGlobalDispatcher();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * @param {string|null} proxy
+ * @param {{ force?: boolean }} [opts] force=true rebuilds sticky agent even if key matches
+ *   (long purecalc mint can leave a closed ProxyAgent referenced → unknown scheme)
+ * @returns {import('undici').Dispatcher|null} previous dispatcher
+ */
+export function installProxy(proxy, opts = {}) {
+  let prev = null;
+  try {
+    prev = getGlobalDispatcher();
+  } catch {
+    prev = null;
+  }
+  const key = proxy ? String(proxy).trim() : 'direct';
+  const force = opts.force === true;
+  // Reuse sticky dispatcher when proxy target unchanged — unless force rebuild
+  if (!force && _activeDispatcher && _activeProxyKey === key) {
+    try {
+      setGlobalDispatcher(_activeDispatcher);
+    } catch {
+      /* ignore */
+    }
+    return prev;
+  }
+  // Create NEW agent first, then swap sticky pointer. Do NOT close the previous
+  // agent synchronously — multi-try purecalc mint was force-rebuilding every
+  // loop and closing the live ProxyAgent → post-TL "unknown scheme".
+  // Old agents are closed after a delay so in-flight undici requests can finish.
+  const old = _activeDispatcher;
+  const next = makeDispatcher(proxy);
+  _activeDispatcher = next;
+  _activeProxyKey = key;
+  try {
+    setGlobalDispatcher(next);
+  } catch {
+    /* ignore */
+  }
+  if (old && old !== next) {
+    setTimeout(() => {
+      try {
+        old.close?.();
+      } catch {
+        /* ignore */
+      }
+    }, 15_000);
+  }
   return prev;
+}
+
+/**
+ * Probe whether proxy is reachable (TCP-ish via HEAD to a known host through it).
+ * Returns { ok, proxy, error? }.
+ */
+export async function probeProxy(proxy = resolveProxy()) {
+  if (!proxy) return { ok: true, proxy: null, mode: 'direct' };
+  // Probe on a private ProxyAgent — do NOT swap global dispatcher and restore
+  // a possibly-closed prev (unknown scheme race under concurrent logins).
+  let agent = null;
+  try {
+    const uri = String(proxy).trim();
+    agent = new ProxyAgent({
+      uri,
+      requestTls: { rejectUnauthorized: true },
+      connect: { timeout: 12_000 },
+    });
+    const res = await ufetch('https://auth.opencode.ai/', {
+      method: 'HEAD',
+      redirect: 'manual',
+      headers: { 'user-agent': CHROME_UA },
+      dispatcher: agent,
+      signal: AbortSignal.timeout?.(12_000),
+    });
+    return { ok: true, proxy, mode: 'proxy', status: res.status };
+  } catch (e) {
+    return {
+      ok: false,
+      proxy,
+      mode: 'proxy',
+      error: formatFetchError(e, 'https://auth.opencode.ai/'),
+    };
+  } finally {
+    try {
+      await agent?.close?.();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Install best available network path for protocol login.
+ * - Prefer configured proxy when it works
+ * - If default local proxy is dead and OPENCODE_PROXY_STRICT is not set,
+ *   fall back to direct (no proxy) so GUI is not stuck on ECONNREFUSED
+ *
+ * @returns {Promise<{ proxy: string|null, mode: string, note?: string }>}
+ */
+export async function ensureNetworkDispatcher(opts = {}) {
+  const strict =
+    opts.strict === true ||
+    process.env.OPENCODE_PROXY_STRICT === '1' ||
+    process.env.OPENCODE_PROXY_STRICT === 'true';
+  const want = opts.proxy !== undefined ? opts.proxy : resolveProxy();
+  if (!want) {
+    return { proxy: null, mode: 'direct' };
+  }
+  // Fast path (default): install proxy without HEAD probe (~200–800ms saved).
+  // Probe only when OPENCODE_PROXY_PROBE=1 or strict mode needs reachability.
+  const doProbe =
+    opts.probe === true ||
+    process.env.OPENCODE_PROXY_PROBE === '1' ||
+    process.env.OPENCODE_PROXY_PROBE === 'true' ||
+    strict;
+  if (!doProbe) {
+    installProxy(want);
+    return { proxy: want, mode: 'proxy' };
+  }
+  const probe = await probeProxy(want);
+  if (probe.ok) {
+    installProxy(want);
+    return { proxy: want, mode: 'proxy' };
+  }
+  // Only auto-fallback for the implicit default local proxy, not user-set proxies
+  const isDefault =
+    want === DEFAULT_PROXY &&
+    !process.env.OPENCODE_PROXY &&
+    !process.env.HTTPS_PROXY &&
+    !process.env.HTTP_PROXY &&
+    !process.env.https_proxy &&
+    !process.env.http_proxy;
+  if (!strict && isDefault) {
+    installProxy(null);
+    return {
+      proxy: null,
+      mode: 'direct-fallback',
+      note:
+        '默认代理 ' +
+        want +
+        ' 不可用 (' +
+        (probe.error || 'fetch failed') +
+        ')，已改直连。设置 OPENCODE_PROXY 或启动本地代理。',
+    };
+  }
+  // Keep proxy installed (user asked for it) — errors will surface with cause
+  installProxy(want);
+  return {
+    proxy: want,
+    mode: 'proxy-unreachable',
+    note: probe.error || 'proxy unreachable',
+  };
 }
 
 function siteKey(url) {
@@ -237,30 +465,75 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
  * @param {string} url
  * @param {object} [opts]
  */
+/**
+ * Create a session-scoped undici dispatcher for one login run.
+ * Prefer this over sticky global when multi-mint can race agent lifetime.
+ * @param {string|null} [proxy]
+ */
+export function createSessionDispatcher(proxy = resolveProxy()) {
+  return makeDispatcher(proxy || null);
+}
+
 export async function jarFetch(jar, url, opts = {}) {
   const method = opts.method || 'GET';
   const headers = buildJarFetchHeaders(url, opts, jar.header(url));
 
-  const retries = opts.retries ?? 3;
+  const retries = opts.retries ?? 5;
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
-      const res = await ufetch(url, {
+      const fetchOpts = {
         redirect: 'manual',
         method,
         headers,
         body: opts.body,
-      });
-      jar.setFrom(res, new URL(url).hostname);
+      };
+      // Optional per-request timeout (undici AbortSignal)
+      if (opts.timeoutMs && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+        fetchOpts.signal = AbortSignal.timeout(opts.timeoutMs);
+      }
+      // Prefer explicit session dispatcher, then sticky, then install sticky.
+      let d = opts.dispatcher || getActiveDispatcher();
+      if (!d) {
+        installProxy(resolveProxy());
+        d = getActiveDispatcher();
+      }
+      if (d) fetchOpts.dispatcher = d;
+      // Guard: undici throws opaque "unknown scheme" for non-http(s) URLs
+      const abs = String(url || '');
+      if (!/^https?:\/\//i.test(abs)) {
+        throw new Error('jarFetch: invalid URL scheme · ' + abs.slice(0, 120));
+      }
+      const res = await ufetch(abs, fetchOpts);
+      jar.setFrom(res, new URL(abs).hostname);
       return res;
     } catch (e) {
       lastErr = e;
+      const detail = formatFetchError(e, url);
+      // Recover from destroyed ProxyAgent / "unknown scheme" by reinstalling sticky
+      // (session dispatcher is caller-owned — only rebuild sticky fallback).
+      if (
+        !opts.dispatcher &&
+        /unknown scheme|client is destroyed|ECONNRESET|ECONNREFUSED|UND_ERR|fetch failed/i.test(
+          detail
+        )
+      ) {
+        try {
+          installProxy(resolveProxy(), { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
       if (i + 1 < retries) {
-        await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+        await new Promise((r) => setTimeout(r, 200 * (i + 1)));
       }
     }
   }
-  throw lastErr;
+  const detail = formatFetchError(lastErr, url);
+  const err = new Error(detail);
+  err.cause = lastErr?.cause || lastErr;
+  err.name = lastErr?.name || 'FetchError';
+  throw err;
 }
 
 export function absUrl(base, loc) {
@@ -330,30 +603,50 @@ export function batchBody(rpcid, params, at, generic = 'generic') {
 /**
  * Google accounts XHR with exact required headers.
  */
-export async function googleBatch(jar, { url, dsh, body, referer }) {
+export async function googleBatch(jar, { url, dsh, body, referer, dispatcher }) {
   const headers = buildGoogleXhrHeaders({
     dsh,
     cookie: jar.header(url),
     referer: referer || 'https://accounts.google.com/',
   });
-  // buildGoogleXhrHeaders already sets Cookie; jarFetch would double — use ufetch directly
+  // buildGoogleXhrHeaders already sets Cookie; attach session/sticky dispatcher
+  // (bare global after multi-mint purecalc → unknown scheme on B4/MI).
   let lastErr;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     try {
+      let d = dispatcher || getActiveDispatcher();
+      if (!d) {
+        installProxy(resolveProxy());
+        d = getActiveDispatcher();
+      }
       const res = await ufetch(url, {
         method: 'POST',
         headers,
         body,
         redirect: 'manual',
+        dispatcher: d,
       });
       jar.setFrom(res, new URL(url).hostname);
       return res;
     } catch (e) {
       lastErr = e;
-      if (i < 2) await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+      const detail = formatFetchError(e, url);
+      if (
+        !dispatcher &&
+        /unknown scheme|client is destroyed|ECONNRESET|ECONNREFUSED|UND_ERR|fetch failed/i.test(
+          detail
+        )
+      ) {
+        try {
+          installProxy(resolveProxy(), { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+      if (i + 1 < 5) await new Promise((r) => setTimeout(r, 200 * (i + 1)));
     }
   }
-  throw lastErr;
+  throw new Error(formatFetchError(lastErr, url));
 }
 
 export { CHROME_UA, buildGoogleXhrHeaders };

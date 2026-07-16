@@ -9,6 +9,7 @@ import {
   decodeR52,
   scoreBgToken,
   rankBgTokenCandidates,
+  installSurfaceCreateCap,
 } from '../src/botguardMint.js';
 import { buildMi613eParams, buildB4hajbParams, parseWrbFr, extractTL } from '../src/protocolLoginZero.js';
 import { CookieJar, batchUrl, batchBody, classifyFetchSite } from '../src/httpJar.js';
@@ -25,11 +26,113 @@ test('rankBgTokenCandidates prefers chrome-like prev/body band', () => {
   assert.equal(decodeR52(better), null); // no real 0x52 framing in synthetic
 });
 
+test('scoreBgToken prefers layout+mid chrome over layout-without-mid', () => {
+  // Wire-shaped bang: r52at=95, prev=45 → fieldStart=46 (chromeFieldLayout).
+  // Live chrome mid8 = cd000630…; wrong-family mid = other cd0006xx.
+  function synth({ mid8 = 'cd00063054b16310', bodyLen = 16 } = {}) {
+    const next = bodyLen + 6;
+    const streamLen = 1100;
+    const buf = Buffer.alloc(95 + 5 + next + streamLen);
+    buf[0] = 0x1a;
+    buf[1] = 0x19;
+    buf[2] = 0xa5;
+    buf[3] = 0x19;
+    buf[4] = 0x7d;
+    Buffer.from(mid8, 'hex').copy(buf, 5);
+    for (let i = 13; i < 91; i++) buf[i] = (i * 13) & 0xff;
+    const at = 95;
+    buf.writeUInt32BE(45, at - 4);
+    buf[at] = 0x52;
+    buf.writeUInt32BE(next, at + 1);
+    Buffer.from('6801077e004b', 'hex').copy(buf, at + 5);
+    for (let i = 0; i < bodyLen; i++) buf[at + 11 + i] = (i * 7 + 3) & 0xff;
+    for (let i = 0; i < streamLen; i++)
+      buf[at + 5 + next + i] = (i * 31 + 17) & 0xff;
+    let b = buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+    while (b.endsWith('=')) b = b.slice(0, -1);
+    // ensure AAAA substring for score path
+    if (!b.includes('AAAA')) b = 'AAAA' + b.slice(4);
+    return '!' + b;
+  }
+  const layoutMid = synth({ mid8: 'cd00063054b16310', bodyLen: 16 });
+  const layoutBroken = synth({ mid8: 'cd0006aabbccddee', bodyLen: 18 });
+  const sMid = scoreBgToken(layoutMid);
+  const sBroken = scoreBgToken(layoutBroken);
+  assert.ok(
+    sMid < sBroken,
+    `layout+mid (${sMid}) must score better (lower) than layout-broken (${sBroken})`
+  );
+  // hist mid670 still accepted as chrome mid
+  const layoutHist = synth({ mid8: 'cd00067082979e50', bodyLen: 16 });
+  assert.ok(
+    scoreBgToken(layoutHist) < sBroken,
+    'hist mid670 must still rank as chrome mid'
+  );
+});
+
+test('installSurfaceCreateCap reuses canvas after CAP (opt-in)', () => {
+  const prev = process.env.OPENCODE_SURFACE_CREATE_CAP;
+  process.env.OPENCODE_SURFACE_CREATE_CAP = '2';
+  try {
+    const created = [];
+    const doc = {
+      createElement(tag) {
+        const el = { tagName: String(tag).toUpperCase(), id: created.length };
+        created.push(el);
+        return el;
+      },
+    };
+    const win = { document: doc };
+    installSurfaceCreateCap(win);
+    const a = win.document.createElement('canvas');
+    const b = win.document.createElement('canvas');
+    const c = win.document.createElement('canvas');
+    const iframe = win.document.createElement('iframe');
+    assert.notEqual(a, b, 'CAP=2 allows two distinct canvases (2d+webgl)');
+    assert.equal(b, c, '3rd canvas reuses 2nd shared slot');
+    assert.notEqual(iframe, a, 'iframe not capped by surface cap');
+    assert.equal(created.filter((e) => e.tagName === 'CANVAS').length, 2);
+    assert.equal(created.filter((e) => e.tagName === 'IFRAME').length, 1);
+  } finally {
+    if (prev == null) delete process.env.OPENCODE_SURFACE_CREATE_CAP;
+    else process.env.OPENCODE_SURFACE_CREATE_CAP = prev;
+  }
+});
+
+test('installSurfaceCreateCap default OFF is no-op', () => {
+  const prev = process.env.OPENCODE_SURFACE_CREATE_CAP;
+  delete process.env.OPENCODE_SURFACE_CREATE_CAP;
+  try {
+    const created = [];
+    const doc = {
+      createElement(tag) {
+        const el = { tagName: String(tag).toUpperCase(), id: created.length };
+        created.push(el);
+        return el;
+      },
+    };
+    const win = { document: doc };
+    installSurfaceCreateCap(win);
+    win.document.createElement('canvas');
+    win.document.createElement('canvas');
+    assert.equal(created.length, 2, 'default OFF must not wrap/reuse');
+  } finally {
+    if (prev == null) delete process.env.OPENCODE_SURFACE_CREATE_CAP;
+    else process.env.OPENCODE_SURFACE_CREATE_CAP = prev;
+  }
+});
+
 test('protocolLoginZero multi-candidate MI uses rankBgTokenCandidates', async () => {
   const src = readFileSync(new URL('../src/protocolLoginZero.js', import.meta.url), 'utf8');
   assert.ok(src.includes('rankBgTokenCandidates'));
   assert.ok(src.includes('OPENCODE_MI_CANDIDATES') || src.includes('rankedCandidates'));
-  assert.ok(src.includes('for (let ci = 0'));
+  // Parallel multi-candidate MI (same session): ranked.map((cand, ci) => …)
+  assert.ok(
+    src.includes('for (let ci = 0') ||
+      /ranked\.map\s*\(\s*async\s*\(\s*cand\s*,\s*ci\s*\)/.test(src) ||
+      src.includes('ranked.map(async (cand, ci)'),
+    'must iterate ranked MI candidates (serial for-ci or parallel map)'
+  );
 });
 
 const SCRATCH_IDENT =

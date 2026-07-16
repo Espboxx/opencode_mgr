@@ -2,8 +2,8 @@
  * During first asyncSnap, capture large arrays / JSON / TE.encode / btoa inputs
  * that may be the body plaintext before encryption. Same program chrome+jsdom.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import puppeteer from "puppeteer";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import puppeteer from "puppeteer-core";
 import {
   CookieJar,
   resolveProxy,
@@ -33,6 +33,9 @@ import { parseAccounts } from "../src/accountParser.js";
 const S =
   process.env.OPENCODE_SCRATCH ||
   "C:/Users/93715/AppData/Local/Temp/grok-goal-449fced5b757/implementer";
+const CHROME =
+  process.env.CHROME_PATH ||
+  "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
 installProxy(resolveProxy());
 process.env.OPENCODE_BSC_LOAD_MS = "140";
@@ -216,6 +219,7 @@ const wiz = extractWizContext(html, pageUrl);
 
 // ---- chrome ----
 const browser = await puppeteer.launch({
+  executablePath: CHROME,
   headless: "new",
   args: [
     "--disable-blink-features=AutomationControlled",
@@ -572,6 +576,7 @@ const out = {
   },
 };
 
+mkdirSync(S, { recursive: true });
 writeFileSync(S + "/snap_plaintext_hook.json", JSON.stringify(out, null, 2));
 console.log(
   JSON.stringify(

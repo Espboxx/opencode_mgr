@@ -1,7 +1,7 @@
 /**
  * Shipped-path mint → MI613e accept check. Evidence for C3.
  */
-import { writeFileSync, readFileSync } from "node:fs";
+import { writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import {
   CookieJar,
   resolveProxy,
@@ -16,19 +16,26 @@ import {
   extractBotguardPack,
   extractWizContext,
   mintBotguardToken,
+  rankBgTokenCandidates,
 } from "../src/botguardMint.js";
-import { CHROME_UA, OPENAUTH, RPC } from "../src/env.js";
+import { OPENAUTH, RPC } from "../src/env.js";
 import {
   assertMiAcceptsToken,
   buildMi613eParams,
 } from "../src/protocolLoginZero.js";
 import { parseAccounts } from "../src/accountParser.js";
 
-const S =
-  process.env.OPENCODE_SCRATCH ||
-  "C:/Users/93715/AppData/Local/Temp/grok-goal-449fced5b757/implementer";
-const N = Number(process.env.OPENCODE_MINT_N || 6);
+// Fast defaults for local iteration.
+// Deep sample: OPENCODE_MINT_N=6 OPENCODE_MI_CANDIDATES=6 OPENCODE_MINT_DEEP=1
+const S = process.env.OPENCODE_SCRATCH || "research/zero_probe";
+try {
+  mkdirSync(S, { recursive: true });
+} catch {
+  /* ignore */
+}
+const N = Number(process.env.OPENCODE_MINT_N || 1);
 const BROWSERINFO_STAGE = process.env.OPENCODE_BROWSERINFO_STAGE || "none";
+const t0 = Date.now();
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
 installProxy(resolveProxy());
 
@@ -57,17 +64,19 @@ function r52(tok) {
 
 async function open() {
   const jar = new CookieJar();
+  // retries=1: fail fast on proxy blips (default jarFetch retries=3 + backoff is slow)
+  const f = (url, opts) => jarFetch(jar, url, { ...opts, retries: 1 });
   const auth =
     OPENAUTH.authorizeBase + "ma" + Math.random().toString(36).slice(2);
-  let r = await jarFetch(jar, auth);
-  r = await jarFetch(jar, OPENAUTH.googleAuthorize, { referer: auth });
+  let r = await f(auth);
+  r = await f(OPENAUTH.googleAuthorize, { referer: auth });
   let loc = absUrl(OPENAUTH.googleAuthorize, r.headers.get("location"));
-  r = await jarFetch(jar, loc);
+  r = await f(loc);
   loc = absUrl(loc, r.headers.get("location"));
   let pageUrl = loc;
   while (loc && r.status >= 300 && r.status < 400) {
     pageUrl = loc;
-    r = await jarFetch(jar, loc);
+    r = await f(loc);
     const n = absUrl(loc, r.headers.get("location"));
     if (!n) break;
     loc = n;
@@ -159,15 +168,49 @@ for (let i = 0; i < N; i++) {
       program: sess.pack.program,
       interpreter: sess.pack.interpreter,
     });
-    const tok = m.token || m.full || null;
-    const r = r52(tok);
+    // Multi-candidate MI (matches protocolLoginZero): try ranked bang tokens
+    // on the same session before reopening OAuth. Low-rate TL may hide in
+    // non-primary snaps that score worse on framing alone.
+    const candLimit = Math.max(
+      1,
+      Number(process.env.OPENCODE_MI_CANDIDATES || 2)
+    );
+    const rawCands =
+      Array.isArray(m.tokenCandidates) && m.tokenCandidates.length
+        ? m.tokenCandidates
+        : m.token
+          ? [m.token]
+          : [];
+    const ranked =
+      Array.isArray(m.rankedCandidates) && m.rankedCandidates.length
+        ? m.rankedCandidates.slice(0, candLimit)
+        : rankBgTokenCandidates(rawCands, candLimit);
     let miRes = null;
+    let tok = ranked[0]?.token || m.token || m.full || null;
+    let r = r52(tok);
     if (BROWSERINFO_STAGE === "after-mint") {
       bi = await browserInfo(sess.jar, sess.wiz, sess.pageUrl);
     }
-    if (tok?.startsWith("!")) {
-      miRes = await mi(sess.jar, tok, sess.wiz, sess.pageUrl);
-      if (miRes.TL) anyTL = true;
+    const candResults = [];
+    for (const c of ranked) {
+      if (!c?.token?.startsWith("!")) continue;
+      const mr = await mi(sess.jar, c.token, sess.wiz, sess.pageUrl);
+      const cr = r52(c.token);
+      candResults.push({
+        score: c.score,
+        prev: cr?.prev,
+        bodyLen: cr?.bodyLen,
+        TL: mr.TL,
+        uicd: mr.uicd,
+      });
+      if (mr.TL) {
+        miRes = mr;
+        tok = c.token;
+        r = cr;
+        anyTL = true;
+        break;
+      }
+      if (!miRes) miRes = mr;
     }
     const row = {
       i,
@@ -180,18 +223,21 @@ for (let i = 0; i < N; i++) {
       firstAuth: miRes?.firstAuth ?? null,
       browserInfoStage: BROWSERINFO_STAGE,
       browserInfo: bi,
+      candidates: candResults,
       err: m.err || null,
     };
     rows.push(row);
     console.log(
       JSON.stringify({
         i,
+        len: tok?.length || r?.len,
         bodyLen: r?.bodyLen,
         next: r?.next,
         prev: r?.prev,
         AAAA: r?.AAAA,
         TL: row.TL,
         uicd: row.uicd,
+        cands: candResults.length,
         browserInfo: bi,
       })
     );
@@ -205,6 +251,7 @@ writeFileSync(S + "/mint_accept_once.json", JSON.stringify(rows, null, 2));
 const status = {
   mintAcceptTL: anyTL,
   n: N,
+  ms: Date.now() - t0,
   bestBody: Math.max(...rows.map((r) => r.r52?.bodyLen || 0), 0),
   bestNext: Math.max(...rows.map((r) => r.r52?.next || 0), 0),
   bodies: rows.map((r) => r.r52?.bodyLen),

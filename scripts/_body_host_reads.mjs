@@ -2,8 +2,8 @@
  * Same-program chrome TL vs jsdom: deep host API read log during mint.
  * Goal: find which host signals enter 0x52 body after shared midHex.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import puppeteer from "puppeteer";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import puppeteer from "puppeteer-core";
 import {
   CookieJar,
   resolveProxy,
@@ -30,6 +30,9 @@ import { parseAccounts } from "../src/accountParser.js";
 const S =
   process.env.OPENCODE_SCRATCH ||
   "C:/Users/93715/AppData/Local/Temp/grok-goal-449fced5b757/implementer";
+const CHROME =
+  process.env.CHROME_PATH ||
+  "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const acc = parseAccounts(readFileSync("测试账号.txt", "utf8"))[0];
 process.env.OPENCODE_BSC_BLANK_FAIL = "0";
 installProxy(resolveProxy());
@@ -362,6 +365,7 @@ const pack = extractBotguardPack(html);
 const wiz = extractWizContext(html, pageUrl);
 
 const browser = await puppeteer.launch({
+  executablePath: CHROME,
   headless: "new",
   args: [
     "--disable-blink-features=AutomationControlled",
@@ -480,6 +484,8 @@ for (const k of [...allKeys].sort()) {
   const j = jOut?.counts?.[k] || 0;
   if (c !== j) delta[k] = { c, j };
 }
+
+mkdirSync(S, { recursive: true });
 
 const out = {
   programHead: pack.program.slice(0, 40),

@@ -17,6 +17,8 @@ import { dirname } from 'node:path';
  * @property {number} [lastFetchAt]
  * @property {object} [dashboard]
  * @property {string} [note]          // 用户自定义备注（存 accounts.json）
+ * @property {string} [loginMode]     // pure | zero
+ * @property {object} [lastLoginMeta] // 上次协议登录摘要（mi/b4/cb，无敏感字段）
  */
 
 /** @returns {string} */

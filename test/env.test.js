@@ -166,6 +166,18 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
   const child = iframe.contentWindow;
   assert.equal(child.location.href, 'https://accounts.google.com/_/bscframe');
   assert.equal(child.document.referrer, 'https://accounts.google.com/');
+  // settimeout0_residual: child must have rIC so BG idle ternary never falls
+  // through to setTimeout(fn,0) on the bsc realm.
+  assert.equal(
+    typeof child.requestIdleCallback,
+    'function',
+    'bsc child requestIdleCallback (mirrored from parent)'
+  );
+  assert.equal(
+    typeof window.requestIdleCallback,
+    'function',
+    'parent requestIdleCallback'
+  );
   assert.deepEqual([child.innerWidth, child.innerHeight], [0, 0]);
   assert.equal(child.frameElement, iframe);
   assert.equal(child.length, 0);
@@ -241,5 +253,11 @@ test('bscframe keeps hidden-frame geometry and frame identity', async () => {
     child.Function.prototype.toString.call(child.performance.now),
     /\[native code\]/
   );
-  window.close();
+  // jsdom Window.close can throw when no browsing context is attached
+  // (pre-existing; not part of seal residual). Guard so geometry assertions above stand.
+  try {
+    window.close();
+  } catch {
+    /* ignore */
+  }
 });

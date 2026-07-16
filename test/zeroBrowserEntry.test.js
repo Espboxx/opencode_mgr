@@ -123,19 +123,23 @@ test('protocolLoginZero.js has no puppeteer / chromeMint / spawn on zero path', 
   );
 });
 
-test('protocolLogin zero mode does not auto-fallback to Chromium by default', () => {
+test('protocolLogin has no Chromium mint path', () => {
   const src = readFileSync(new URL('../src/protocolLogin.js', import.meta.url), 'utf8');
-  assert.ok(src.includes("|| 'zero'") || src.includes('|| "zero"'));
-  // Fallback must be opt-in via OPENCODE_LOGIN_FALLBACK=1 (not silent on every zero failure)
-  assert.ok(src.includes('OPENCODE_LOGIN_FALLBACK'), 'fallback must be explicit env gate');
   assert.ok(
-    /OPENCODE_LOGIN_FALLBACK\s*===\s*['"]1['"]/.test(src) ||
-      src.includes("OPENCODE_LOGIN_FALLBACK === '1'"),
-    'zero failure must not always call pure/browser'
+    src.includes("|| 'purecalc'") || src.includes('|| "purecalc"'),
+    'default mode purecalc'
   );
-  // chromeMint never imported by protocol entry
+  assert.ok(!src.includes('protocolLoginPure'), 'must not import protocolLoginPure');
+  assert.ok(!src.includes('loginAccountPure'), 'must not export loginAccountPure');
   assert.ok(!src.includes('chromeMint'), 'protocolLogin must not import chromeMint');
   assert.ok(!src.includes('loginViaChromeCapture'));
+  assert.ok(!src.includes('loginAccountBrowser'), 'full-page browser login removed');
+  assert.ok(!src.includes('loginAccountManual'), 'manual headed login removed');
+  assert.ok(!/import\s+.*puppeteer/.test(src), 'protocolLogin must not import puppeteer');
+  assert.ok(
+    src.includes('已移除') || src.includes('Chromium mint'),
+    'must reject pure/browser modes'
+  );
 });
 
 test('default mint engine is jsdom when env unset', async () => {
@@ -171,17 +175,46 @@ test('env.js is large fingerprint module', () => {
   assert.ok(src.includes('WEBGL') || src.includes('unmaskedRenderer'));
 });
 
-test('protocolLogin default mode is zero', () => {
+test('protocolLogin default mode is purecalc', () => {
   const src = readFileSync(new URL('../src/protocolLogin.js', import.meta.url), 'utf8');
-  assert.ok(src.includes("|| 'zero'") || src.includes('|| "zero"'));
+  assert.ok(src.includes("|| 'purecalc'") || src.includes('|| "purecalc"'));
   assert.ok(src.includes('loginAccountZeroBrowser'));
 });
 
-test('loginAccountProtocol is the shipped entry and wires zero first', async () => {
+test('loginAccountProtocol is the shipped entry (purecalc/zero only)', async () => {
   const mod = await import('../src/protocolLogin.js');
   assert.equal(typeof mod.loginAccountProtocol, 'function');
   assert.equal(typeof mod.loginAccountZeroBrowser, 'function');
-  assert.equal(typeof mod.loginAccountBrowser, 'function');
+  assert.equal(typeof mod.loginAccount, 'function');
+  assert.equal(mod.loginAccountPure, undefined);
+  assert.equal(mod.loginAccountBrowser, undefined);
+  assert.equal(mod.loginAccountManual, undefined);
+});
+
+test('loginAccountProtocol rejects pure/chrome mode', async () => {
+  const { loginAccountProtocol, LoginError } = await import(
+    '../src/protocolLogin.js'
+  );
+  await assert.rejects(
+    () =>
+      loginAccountProtocol(
+        { email: 'a@b.c', password: 'x' },
+        { mode: 'pure' }
+      ),
+    (e) => e instanceof LoginError || /已移除|Chromium|purecalc/.test(e.message)
+  );
+});
+
+test('loginAccount requires email and password', async () => {
+  const { loginAccount, LoginError } = await import('../src/protocolLogin.js');
+  await assert.rejects(
+    () => loginAccount({}),
+    (e) => e instanceof LoginError || /email|password|协议/.test(e.message)
+  );
+  await assert.rejects(
+    () => loginAccount({ email: 'a@b.c' }),
+    (e) => e instanceof LoginError || /email|password|协议/.test(e.message)
+  );
 });
 
 test('assertMiAcceptsToken classifies TL vs uicd fixtures', async () => {

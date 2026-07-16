@@ -2531,6 +2531,10 @@ export function applyChromeFingerprint(win, opts = {}) {
   win.chrome.setClientEncryptionKeys = function setClientEncryptionKeys() {};
   win.chrome.addTrustedSyncEncryptionRecoveryMethod =
     function addTrustedSyncEncryptionRecoveryMethod() {};
+  // Keep chrome extensible: env.test + live BG probe by assigning
+  // __botguardRuntimeProbe. Do NOT Object.freeze — that fails isExtensible
+  // and blocks probe writes. Thrash mitigation is elsewhere (no enumerate
+  // pad; filterWindowOwnKeys; avoid getOwnPropertyNames(win.chrome) in pad).
   try {
     Object.defineProperty(win, "chrome", {
       configurable: false,
@@ -3167,6 +3171,17 @@ export function applyChromeFingerprint(win, opts = {}) {
   // Seal ONLY from installBscframeIframeLoads success path (after real bscframe
   // load). Child UA still sealed there so jsdom UA does not leak into R() path.
   // createElement no longer hooks appendChild / microtask seal.
+
+  // 2026-07-15 residual: jsdom BG calls document.getElementsByTagName ×6–8 while
+  // chrome cold mint is ×0 (body_host_reads / jsdom_env_vector_live). Inflates
+  // prev (same-prog chrome prev=34 vs jsdom 86 mid-swallow). Cap installs for
+  // CAP=0 (hard empty) and CAP=1 (one thrash hit then empty). See install*
+  // for OPENCODE_TAGNAME_CAP semantics.
+  try {
+    installGetElementsByTagNameCap(win);
+  } catch {
+    /* ignore */
+  }
 
   // BotGuard mint probes /generate_204 via Image. jsdom ResourceLoader often
   // never fires load → bloated 0x52 attestation block + missing streamz path
@@ -3888,12 +3903,38 @@ function installChromeDateNowPath(win) {
   const hostUTC = HostDate.UTC.bind(HostDate);
   const hostNow = HostDate.now.bind(HostDate);
 
+  // forceDate: bare new Date() / Date() ticks Date.now (Blink-like).
+  // OPENCODE_DATE_FORCE_NEW=0 disables construct→now (reduces Date.now thrash
+  // that inflates prev / mid-swallows fieldStart; chrome cold ~10 Date.now).
+  // Default ON (historical AAAA / r52 next shrink). Opt-out for fieldStart hunt.
+  const forceNew =
+    process.env.OPENCODE_DATE_FORCE_NEW !== "0" &&
+    process.env.OPENCODE_DATE_FORCE_NEW !== "false";
+  // Soft-cap Date.now host digests toward chrome cold (~10). After cap, keep
+  // returning real wall time (freeze was tried and worsened fieldStart).
+  // Cap is diagnostic + optional throttle via OPENCODE_DATE_NOW_THROTTLE_MS.
+  const dateNowCap = Math.max(
+    0,
+    Number(
+      process.env.OPENCODE_DATE_NOW_CAP != null
+        ? process.env.OPENCODE_DATE_NOW_CAP
+        : 0
+    ) || 0
+  );
+  const dateNowThrottleMs = Math.max(
+    0,
+    Number(process.env.OPENCODE_DATE_NOW_THROTTLE_MS || 0) || 0
+  );
+  let dateNowN = 0;
+  let dateNowLast = 0;
+  let dateNowLastRet = 0;
+
   function DateWrapped(...args) {
     // Always resolve now via DateWrapped.now so BG reassignment is visible.
     // streamz_date_ab: forceDate (new Date → Date.now) shrinks r52 next and
     // produces hasAAAA more often. path_c chrome also shows Date.now×8 during
     // mint; bare construct without now under-counts (dateN 2 vs 8) and still
-    // uicd — keep forceDate for attestation shape.
+    // uicd — keep forceDate for attestation shape (unless DATE_FORCE_NEW=0).
     const tick = () => {
       try {
         if (typeof DateWrapped.now === "function") return DateWrapped.now();
@@ -3903,18 +3944,45 @@ function installChromeDateNowPath(win) {
       return hostNow();
     };
     if (!new.target) {
-      // browser: Date() without new returns string; still ticks now
-      tick();
+      // browser: Date() without new returns string; still ticks now when forced
+      if (forceNew) tick();
       return HostDate();
     }
     if (args.length === 0) {
-      return Reflect.construct(HostDate, [tick()], new.target);
+      if (forceNew) {
+        return Reflect.construct(HostDate, [tick()], new.target);
+      }
+      return Reflect.construct(HostDate, [], new.target);
     }
     return Reflect.construct(HostDate, args, new.target);
   }
 
   function now() {
-    return hostNow();
+    dateNowN++;
+    try {
+      win.__fpDateNowN = dateNowN;
+    } catch {
+      /* ignore */
+    }
+    const t = hostNow();
+    // Optional throttle toward chrome cold Date.now×~10.
+    // After CAP: coalesce thrash into dateNowLastRet.
+    // OPENCODE_DATE_NOW_THROTTLE_MS:
+    //   >0  — coalesce only when wall delta < throttle (sub-ms thrash)
+    //   =0  — after CAP always return last ret (strong coalesce; still
+    //         advances on first post-cap call so clock is not frozen from t0)
+    // Freeze-from-start was tried and worsened fieldStart — do not reintroduce.
+    if (dateNowCap > 0 && dateNowN > dateNowCap && dateNowLastRet) {
+      if (dateNowThrottleMs <= 0) {
+        return dateNowLastRet;
+      }
+      if (t - dateNowLast < dateNowThrottleMs) {
+        return dateNowLastRet;
+      }
+    }
+    dateNowLast = t;
+    dateNowLastRet = t;
+    return t;
   }
 
   // Keep instanceof win.Date working when possible
@@ -4065,7 +4133,10 @@ function sealIframeChildRealm(parentWin, cw) {
   }
   try {
     if (typeof parentWin.chrome === "object") {
-      const childChrome = typeof cw.Object === "function" ? new cw.Object() : {};
+      // Child chrome is a thin clone (csi/loadTimes only) — env.test asserts
+      // child.chrome !== parent.chrome and only those two own names.
+      const childChrome =
+        typeof cw.Object === "function" ? new cw.Object() : {};
       childChrome.loadTimes = parentWin.chrome.loadTimes;
       childChrome.csi = parentWin.chrome.csi;
       cw.chrome = childChrome;
@@ -4273,7 +4344,203 @@ function sealIframeChildRealm(parentWin, cw) {
   } catch {
     /* ignore */
   }
+  // settimeout0_residual: BG outer idle ternary binds B.requestIdleCallback on
+  // the realm that runs the shell. Parent gets rIC via patchTimerNatives; jsdom
+  // bsc child does not — falls through to setTimeout(fn,0) → env_vector residual
+  // setTimeout.0×1 @ ~t=172 after first cw. Install a *local* child rIC (not
+  // parent.bind — cross-realm bind breaks jsdom window.close). Chrome cold has
+  // rIC on both realms; delay always ≥1 so probe never books setTimeout.0.
+  try {
+    if (typeof cw.requestIdleCallback !== "function") {
+      const rawST =
+        typeof parentWin.__fpRawSetTimeout === "function"
+          ? parentWin.__fpRawSetTimeout.bind(parentWin)
+          : typeof setTimeout === "function"
+            ? setTimeout
+            : parentWin.setTimeout.bind(parentWin);
+      const rawCT =
+        typeof clearTimeout === "function"
+          ? clearTimeout
+          : parentWin.clearTimeout?.bind(parentWin);
+      const ids = new Map();
+      let seq = 1;
+      const requestIdleCallback = function requestIdleCallback(cb, opts) {
+        const id = seq++;
+        const cap =
+          opts && Number.isFinite(Number(opts.timeout))
+            ? Math.max(1, Math.min(4, Number(opts.timeout)))
+            : 1;
+        const handle = rawST(() => {
+          ids.delete(id);
+          try {
+            cb({
+              didTimeout: false,
+              timeRemaining: () => 0,
+            });
+          } catch {
+            /* ignore */
+          }
+        }, cap);
+        ids.set(id, handle);
+        return id;
+      };
+      const cancelIdleCallback = function cancelIdleCallback(id) {
+        const h = ids.get(id);
+        if (h != null) {
+          ids.delete(id);
+          try {
+            rawCT(h);
+          } catch {
+            /* ignore */
+          }
+        }
+      };
+      try {
+        Object.defineProperty(cw, "requestIdleCallback", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: requestIdleCallback,
+        });
+        Object.defineProperty(cw, "cancelIdleCallback", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: cancelIdleCallback,
+        });
+      } catch {
+        try {
+          cw.requestIdleCallback = requestIdleCallback;
+          cw.cancelIdleCallback = cancelIdleCallback;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
   return true;
+}
+
+/**
+ * Cap document.getElementsByTagName during BotGuard mint.
+ * body_host_reads: chrome cold ×0, jsdom ×6–8 — extra iframe/frame/base list
+ * walks bloat prev (mid prefix merged into field).
+ *
+ * OPENCODE_TAGNAME_CAP:
+ *   unset / "0" — hard empty for ALL tags (chrome ×0). Default. Installs wrapper
+ *                 (does NOT early-return — old bug left CAP=0 uncapped).
+ *   "1"         — one real hit per thrash tag (iframe/frame/base), then empty;
+ *                 other tags soft-cap after 1 global real hit.
+ *   N>1         — soft-cap after N global hits; thrash tags still hard-empty after 1.
+ *
+ * Evidence: jsdom_env_vector_live.json tagName=8 (iframe×3 frame×3 base×2).
+ */
+function installGetElementsByTagNameCap(win) {
+  if (!win?.document) return;
+  if (win.document.__fpTagNameCap) return;
+  win.document.__fpTagNameCap = true;
+  const raw =
+    process.env.OPENCODE_TAGNAME_CAP != null
+      ? process.env.OPENCODE_TAGNAME_CAP
+      : "0";
+  const max = Math.max(0, Number(raw));
+  // Per-tag thrash: chrome never lists these during mint.
+  // CAP=0 → 0 real; CAP=1 → 1 real then empty; CAP>1 → still 1 real (hard).
+  const thrashAllow = max === 0 ? 0 : 1;
+  const thrashHits = Object.create(null);
+  let n = 0; // global real returns (non-empty path)
+  try {
+    const proto = win.Document?.prototype;
+    const orig = proto?.getElementsByTagName;
+    if (typeof orig !== "function") return;
+    const empty = (() => {
+      try {
+        return orig.call(win.document, "__fp_empty_tag_cap__");
+      } catch {
+        return [];
+      }
+    })();
+    const isThrash = (tag) =>
+      tag === "iframe" || tag === "frame" || tag === "base";
+    // CAP=0 hard-empty must win over later wrappers (envVector probe installs
+    // INNER then OUTER mid-block; re-apply after probe via installTagNameCapHard).
+    const wrap = function getElementsByTagName(name) {
+      const tag = String(name || "").toLowerCase();
+      // CAP=0: chrome ×0 — every tag returns empty immediately.
+      if (max === 0) {
+        try {
+          return empty;
+        } catch {
+          return orig.call(this, name);
+        }
+      }
+      // Thrash tags (iframe/frame/base): at most thrashAllow real hits each.
+      if (isThrash(tag)) {
+        const hits = thrashHits[tag] || 0;
+        if (hits >= thrashAllow) {
+          try {
+            return empty;
+          } catch {
+            /* fall through to orig */
+          }
+        }
+        thrashHits[tag] = hits + 1;
+        n++;
+        return orig.call(this, name);
+      }
+      // Non-thrash: soft-cap after `max` global real returns.
+      if (n >= max) {
+        try {
+          return empty;
+        } catch {
+          return orig.call(this, name);
+        }
+      }
+      n++;
+      return orig.call(this, name);
+    };
+    wrap.__fpTagNameCapFn = true;
+    proto.getElementsByTagName = wrap;
+    // Also own-property on document instance (some BG paths bind document methods).
+    try {
+      win.document.getElementsByTagName = wrap.bind(win.document);
+    } catch {
+      /* ignore */
+    }
+    // Cap querySelectorAll iframe/frame thrash only (chrome ×0 tagName lists).
+    // Do NOT empty getElementsByClassName globally — that can break layout/BG.
+    if (max === 0) {
+      try {
+        const om = proto.querySelectorAll;
+        if (typeof om === "function" && !om.__fpTagNameCapFn) {
+          const w = function querySelectorAll(sel, ...rest) {
+            try {
+              const q = String(sel || "").toLowerCase();
+              if (q.includes("iframe") || q.includes("frame")) {
+                return empty;
+              }
+            } catch {
+              /* fall through */
+            }
+            return om.call(this, sel, ...rest);
+          };
+          w.__fpTagNameCapFn = true;
+          proto.querySelectorAll = w;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      markNativeLater(win, proto.getElementsByTagName, "getElementsByTagName");
+    } catch {
+      /* ignore */
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function installBscframeIframeLoads(win) {
@@ -4289,17 +4556,34 @@ function installBscframeIframeLoads(win) {
   // mid_iframe_detail residual: load listener order is BG bubble then our
   // capture seal — R() runs on unsealed child (dpr=1). Lazy-seal on first
   // contentWindow get so R() and post-success q=contentWindow see chrome child.
+  //
+  // contentWindow thrash (soft-count only — NEVER skip real BG R() gets):
+  //   chrome ×3, jsdom residual ×6–8 when mid blank iframes stay in tree.
+  //   Primary fix is installBlockMidIframe (fewer live frames → fewer gets).
+  //   This getter only seals bsc children once; __fpCwReadN is diagnostic.
+  //   Do NOT short-circuit or cache-return without origGet — R() needs live cw.
   try {
     const proto = win.HTMLIFrameElement?.prototype;
     if (proto && !proto.__fpLazySealCw) {
       const desc = Object.getOwnPropertyDescriptor(proto, "contentWindow");
       if (desc?.get) {
         const origGet = desc.get;
+        let cwN = 0;
         Object.defineProperty(proto, "contentWindow", {
           configurable: true,
           enumerable: desc.enumerable !== false,
           get: function () {
+            // Soft-count only (env residual diagnostics). Always call origGet.
+            cwN++;
+            try {
+              win.__fpCwReadN = cwN;
+            } catch {
+              /* ignore */
+            }
+            // Skip seal work for mid-blocked blanks — still return real cw so
+            // any accidental get does not throw; seal only real bsc frames.
             const cw = origGet.call(this);
+            if (this.__fpMidBlocked) return cw;
             try {
               const src = String(this.src || this.getAttribute?.("src") || "");
               if (
@@ -4338,6 +4622,8 @@ function installBscframeIframeLoads(win) {
   // 15 only). blank-on n.push(29)+15 helps AAAA sometimes but iframe×4 and
   // still uicd. Opt-in OPENCODE_BSC_BLANK_FAIL=1 for R-fail research.
   // When on: rewrite FIRST bsc src to about:blank; swallow load×2 on fail iframe.
+  // Default OFF: blank-on inflates prev (fieldStart drifts into mid; prev~75+).
+  // path_c chrome TL is often first-success iframe×2. Opt-in =1 for R-fail research.
   const blankFailEnabled = process.env.OPENCODE_BSC_BLANK_FAIL === "1";
 
   const schedule = (iframe) => {
@@ -4565,7 +4851,13 @@ function installGoogleBeaconLoads(win) {
           queueMicrotask(() => fireLoad(this));
         } catch {
           try {
-            (win.setTimeout || setTimeout)(() => fireLoad(this), 0);
+            // delay≥1 — never book setTimeout.0 on googleish timer surface
+            // (body_host_reads chrome stVals has no trailing 0).
+            const rawST =
+              typeof win.__fpRawSetTimeout === "function"
+                ? win.__fpRawSetTimeout
+                : setTimeout;
+            rawST(() => fireLoad(this), 1);
           } catch {
             fireLoad(this);
           }
@@ -4613,7 +4905,11 @@ function installGoogleBeaconLoads(win) {
               queueMicrotask(() => fireLoad(this));
             } catch {
               try {
-                (win.setTimeout || setTimeout)(() => fireLoad(this), 0);
+                const rawST =
+                  typeof win.__fpRawSetTimeout === "function"
+                    ? win.__fpRawSetTimeout
+                    : setTimeout;
+                rawST(() => fireLoad(this), 1);
               } catch {
                 fireLoad(this);
               }
@@ -6112,6 +6408,11 @@ function patchTimerNatives(win) {
     // Google Closure-style timer wrap (live chrome-devtools on identifier).
     // Function.prototype.toString must return Closure source — so build the
     // wrapper via new Function (real source body), not a custom .toString.
+    // Closure-shaped timer wrap. Do NOT coerce delay 0→1 here — that changed
+    // BG idle/macrotask scheduling enough to drop R52 marker on live mint
+    // (fix3 residual: mid present, marker 6801077e004b absent).
+    // setTimeout.0 surface is handled by: child rIC, rIC delay≥1, mid rawST≥1,
+    // and ENV_VECTOR outer coerce only when probing (botguardMint).
     const googleishTimer = (orig) => {
       if (typeof orig !== "function") return orig;
       const d = orig.bind(win);
@@ -6137,26 +6438,14 @@ function patchTimerNatives(win) {
       return wrapped;
     };
 
-    // Non-native google-ish timers (match accounts page after gstatic)
-    for (const name of ["setTimeout", "setInterval", "requestAnimationFrame"]) {
-      try {
-        const cur = win[name];
-        if (typeof cur === "function") {
-          const w = googleishTimer(cur);
-          try {
-            Object.defineProperty(win, name, {
-              configurable: true,
-              enumerable: true,
-              writable: true,
-              value: w,
-            });
-          } catch {
-            win[name] = w;
-          }
-        }
-      } catch {
-        /* ignore */
+    // Stash raw host setTimeout BEFORE googleish wrap so rIC polyfill and
+    // mid-iframe kill paths never book setTimeout.0 on BG's timer surface.
+    try {
+      if (typeof win.setTimeout === "function" && !win.__fpRawSetTimeout) {
+        win.__fpRawSetTimeout = win.setTimeout.bind(win);
       }
+    } catch {
+      /* ignore */
     }
 
     // requestIdleCallback: Chrome has it; jsdom does not.
@@ -6165,30 +6454,51 @@ function patchTimerNatives(win) {
     //     ? function(K){ requestIdleCallback(K, {timeout:4}) }
     //     : function(K){ setTimeout(K, 0) };
     // Missing rIC forces setTimeout(0) → path_c residual (jsdom stVals ends 0,
-    // chrome gstatic path uses 30000). Install chrome-shaped idle API so BG
-    // takes the idle branch and never schedules the 0-delay fallback.
+    // chrome gstatic path uses 30000). Install chrome-shaped idle API BEFORE
+    // googleish setTimeout wrap so typeof rIC is always function when BG
+    // captures D.requestIdleCallback, and polyfill internals use host timers.
     if (typeof win.requestIdleCallback !== "function") {
       const idleIds = new Map();
       let idleSeq = 1;
+      // Always prefer host/node setTimeout for polyfill internals so the
+      // env-vector probe on win.setTimeout never sees our idle delays as
+      // setTimeout.0 (chrome stVals has no trailing 0).
+      const rawST = (...args) => {
+        try {
+          if (typeof win.__fpRawSetTimeout === "function") {
+            return win.__fpRawSetTimeout(...args);
+          }
+        } catch {
+          /* ignore */
+        }
+        return (typeof setTimeout === "function" ? setTimeout : win.setTimeout)(
+          ...args
+        );
+      };
+      const rawCT = (handle) => {
+        try {
+          if (typeof clearTimeout === "function") return clearTimeout(handle);
+        } catch {
+          /* ignore */
+        }
+        try {
+          return win.clearTimeout?.(handle);
+        } catch {
+          /* ignore */
+        }
+      };
       function requestIdleCallback(cb, opts) {
         const timeout =
           opts && typeof opts.timeout === "number" ? opts.timeout : 0;
-        // Fire on next macrotask (1ms) so we never book a setTimeout(0) in
-        // BG's own surface; chrome idle typically lands after a short yield.
+        // Fire on next macrotask (≥1ms) so we never book a setTimeout(0) that
+        // BG's own surface / env probe could observe; chrome idle yields short.
         const start =
           typeof win.performance?.now === "function"
             ? win.performance.now()
             : Date.now();
-        const delay = timeout > 0 ? Math.min(timeout, 4) : 1;
-        const hostST = win.setTimeout.__fpGoogleTimer
-          ? // call through googleish wrapper's underlying if needed — use raw
-            // host via bind to avoid double-wrap bookkeeping
-            (win.__fpRawSetTimeout || setTimeout)
-          : win.setTimeout || setTimeout;
-        // Prefer raw host setTimeout for idle polyfill so BG's googleish
-        // timer surface is not polluted with our polyfill's internal delay.
-        const rawST =
-          typeof setTimeout === "function" ? setTimeout : win.setTimeout;
+        // BG always passes {timeout:4}; use that band. Never delay 0.
+        const delay =
+          timeout > 0 ? Math.max(1, Math.min(timeout, 4)) : 1;
         const id = idleSeq++;
         const handle = rawST(() => {
           idleIds.delete(id);
@@ -6217,11 +6527,7 @@ function patchTimerNatives(win) {
       function cancelIdleCallback(id) {
         const handle = idleIds.get(id);
         if (handle != null) {
-          try {
-            (clearTimeout || win.clearTimeout)(handle);
-          } catch {
-            /* ignore */
-          }
+          rawCT(handle);
           idleIds.delete(id);
         }
       }
@@ -6260,6 +6566,30 @@ function patchTimerNatives(win) {
       }
     }
 
+    // Non-native google-ish timers (match accounts page after gstatic).
+    // Installed AFTER rIC so BG's typeof requestIdleCallback check is stable
+    // and idle polyfill is not re-routed through Closure setTimeout.
+    for (const name of ["setTimeout", "setInterval", "requestAnimationFrame"]) {
+      try {
+        const cur = win[name];
+        if (typeof cur === "function") {
+          const w = googleishTimer(cur);
+          try {
+            Object.defineProperty(win, name, {
+              configurable: true,
+              enumerable: true,
+              writable: true,
+              value: w,
+            });
+          } catch {
+            win[name] = w;
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
     // Native-looking clears / microtask / idle
     for (const name of [
       "clearTimeout",
@@ -6287,6 +6617,69 @@ function patchTimerNatives(win) {
       } catch {
         /* ignore */
       }
+    }
+
+    // settimeout0 residual (2026-07-16): BG load path rebinds T to
+    //   (R(), setTimeout)(fn, 0)
+    // even when outer idle ternary Z is rIC-bound (ricN=0, st0×1–3).
+    // Route delay 0 through requestIdleCallback({timeout:4}) so stVals
+    // matches chrome [16k,5.5k,30k,30k] without host-surface setTimeout.0.
+    // Default OFF — live A/B ab_st0_n25: ST0_RIC=1 fullN=0/25 vs ST0=0 fullN=1/25
+    // (hurts fullGate/mid). Opt-in OPENCODE_ST0_RIC=1 for stVals research only.
+    // Does NOT coerce googleish delay globally (that historically dropped R52).
+    try {
+      const st0RicOn =
+        process.env.OPENCODE_ST0_RIC === "1" ||
+        process.env.OPENCODE_ST0_RIC === "true";
+      if (st0RicOn && typeof win.setTimeout === "function") {
+        const oST = win.setTimeout.bind(win);
+        const st0Route = function (cb, ms, ...rest) {
+          const zero =
+            ms == null ||
+            ms === 0 ||
+            ms === "0" ||
+            (typeof ms === "number" && !Number.isFinite(ms));
+          if (
+            zero &&
+            typeof win.requestIdleCallback === "function" &&
+            typeof cb === "function"
+          ) {
+            try {
+              return win.requestIdleCallback(
+                () => {
+                  try {
+                    cb();
+                  } catch {
+                    /* ignore */
+                  }
+                },
+                { timeout: 4 }
+              );
+            } catch {
+              /* fall through */
+            }
+          }
+          return oST(cb, ms, ...rest);
+        };
+        try {
+          st0Route.__fpSt0Ric = true;
+          st0Route.__fpGoogleTimer = true;
+        } catch {
+          /* ignore */
+        }
+        try {
+          Object.defineProperty(win, "setTimeout", {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: st0Route,
+          });
+        } catch {
+          win.setTimeout = st0Route;
+        }
+      }
+    } catch {
+      /* ignore */
     }
   } catch {
     /* ignore */
@@ -7068,10 +7461,71 @@ function loadChromeFontWidths() {
 }
 
 /**
+ * jsdom ResourceLoader that preserves chrome-cold mint parity without
+ * requestInterceptor (jsdom 29+ only; Electron 30 breaks on jsdom 29's
+ * html-encoding-sniffer → @exodus/bytes ESM require).
+ *
+ * - Delay /_/bscframe HTML (~140ms) so push.15 timing matches chrome
+ * - Stub boq-identity/AccountsSignInUi external scripts (empty JS)
+ */
+async function createBotguardResourceLoader(opts = {}) {
+  const { ResourceLoader } = await import("jsdom");
+  const allowGstatic =
+    opts.allowGstaticScripts === true ||
+    process.env.OPENCODE_JSDOM_ALLOW_GSTATIC === "1";
+  const blockGstaticScripts = !allowGstatic;
+  const userAgent = opts.userAgent || CHROME_UA;
+
+  class BotguardResourceLoader extends ResourceLoader {
+    fetch(urlString, options = {}) {
+      const u = String(urlString || "");
+      // /_/bscframe iframe document — empty complete body like Blink.
+      // Delay so push.15 timestamp matches chrome (~140ms).
+      if (/\/_\/bscframe|bscframe/i.test(u)) {
+        // Fast default 20ms (was 140). Hunt/parity: OPENCODE_BSC_LOAD_MS=140
+        const delayMs = Number(
+          process.env.OPENCODE_BSC_LOAD_MS != null
+            ? process.env.OPENCODE_BSC_LOAD_MS
+            : 20
+        );
+        const body =
+          "<!doctype html><html><head></head><body></body></html>";
+        const p = (delayMs > 0
+          ? new Promise((r) => setTimeout(r, delayMs))
+          : Promise.resolve()
+        ).then(() => Buffer.from(body, "utf8"));
+        // jsdom expects thenable with .abort()
+        p.abort = () => {};
+        return p;
+      }
+      // Block external identity scripts that thrash UA / re-init BG.
+      if (
+        blockGstaticScripts &&
+        /gstatic\.com\/_\/mss\/boq-identity|AccountsSignInUi/i.test(u)
+      ) {
+        const p = Promise.resolve(
+          Buffer.from(
+            "// blocked gstatic script (chrome-cold parity)\n",
+            "utf8"
+          )
+        );
+        p.abort = () => {};
+        return p;
+      }
+      return super.fetch(urlString, options);
+    }
+  }
+
+  return new BotguardResourceLoader({ userAgent });
+}
+
+/**
  * Create jsdom window with fingerprint applied (used by zero-browser BotGuard).
+ * Uses jsdom@26 (CJS-safe under Electron 30). jsdom@29 requestInterceptor path
+ * crashes: html-encoding-sniffer require() of @exodus/bytes ESM.
  */
 export async function createFingerprintEnv(opts = {}) {
-  const { JSDOM, VirtualConsole, requestInterceptor } = await import("jsdom");
+  const { JSDOM, VirtualConsole } = await import("jsdom");
   const url = opts.url || DEFAULT_URL;
   // Chrome reaches the Google sign-in document from www.google.com in the
   // OAuth redirect; BotGuard can read this through document.referrer.
@@ -7087,74 +7541,21 @@ export async function createFingerprintEnv(opts = {}) {
   // "function Wrapped(...)" source → gf.uicd.
   //
   // resources must stay loadable (images/XHR) or mint collapses to FNL~.
-  // But usable default also auto-evals every <script src=gstatic> BotGuard
-  // injects mid-mint (ua_stack_mint: UA×778 via HTMLScriptElement._innerEval
-  // vs chrome cold ×8). Intercept boq-identity/AccountsSignInUi script fetches
-  // with empty JS so chrome-cold parity holds; allow images/other resources.
-  // OPENCODE_JSDOM_ALLOW_GSTATIC=1 disables the block (research / gstatic mint).
-  const allowGstatic =
-    opts.allowGstaticScripts === true ||
-    process.env.OPENCODE_JSDOM_ALLOW_GSTATIC === "1";
-  const blockGstaticScripts = !allowGstatic;
-  // Always intercept bscframe iframe navigations so jsdom ResourceLoader does
-  // not fire a second native load after installBscframeIframeLoads already
-  // completed the frame (iframe_src_timeline: load×2 → mid-mint extra iframe).
-  // chrome-devtools reverse: single load, createElement iframe×2 only.
-  const interceptors = [
-    requestInterceptor(async (request, { element }) => {
-      try {
-        const u = String(request.url || "");
-        const tag = element?.localName?.toLowerCase?.() || "";
-        // /_/bscframe iframe document — empty complete body like Blink.
-        // early_f_delay_ab residual: jsdom n[4]≈8–30ms (instant Response) while
-        // chrome cold f.W n=[82,0,1,15,~140]. Delay bscframe response so push.15
-        // timestamp matches chrome (~140ms). OPENCODE_BSC_LOAD_MS overrides.
-        if (
-          /\/_\/bscframe|bscframe/i.test(u) &&
-          (tag === "iframe" || tag === "" || !tag)
-        ) {
-          const delayMs = Number(process.env.OPENCODE_BSC_LOAD_MS || 140);
-          if (delayMs > 0) {
-            await new Promise((r) => setTimeout(r, delayMs));
-          }
-          return new Response(
-            "<!doctype html><html><head></head><body></body></html>",
-            {
-              status: 200,
-              headers: { "Content-Type": "text/html; charset=utf-8" },
-            }
-          );
-        }
-        // Block only external script modules that thrash UA / re-init BG.
-        // Keep generate_204 / streamz / images / XHR / fonts.
-        if (
-          blockGstaticScripts &&
-          tag === "script" &&
-          /gstatic\.com\/_\/mss\/boq-identity|AccountsSignInUi/i.test(u)
-        ) {
-          return new Response("// blocked gstatic script (chrome-cold parity)\n", {
-            status: 200,
-            headers: { "Content-Type": "application/javascript" },
-          });
-        }
-      } catch {
-        /* pass through */
-      }
-      return undefined;
-    }),
-  ];
+  // Custom ResourceLoader stubs gstatic identity scripts + delays bscframe.
+  // OPENCODE_JSDOM_ALLOW_GSTATIC=1 disables the gstatic block.
   const resourcesOpt =
     opts.resources !== undefined
       ? opts.resources
-      : {
-          interceptors,
-        };
+      : await createBotguardResourceLoader({
+          allowGstaticScripts: opts.allowGstaticScripts,
+          userAgent: opts.userAgent || CHROME_UA,
+        });
   const dom = new JSDOM(html, {
     url,
     referrer,
     pretendToBeVisual: true,
     runScripts: "dangerously",
-    resources: opts.resources !== undefined ? opts.resources : resourcesOpt,
+    resources: resourcesOpt,
     virtualConsole: vc,
   });
   applyChromeFingerprint(dom.window, { url, userAgent: opts.userAgent });

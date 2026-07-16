@@ -5,6 +5,10 @@
  *
  * MI613e/B4hajb payloads are built by deep-patching a captured live template
  * (src/fixtures/*_inner.json) so nested OAuth session blobs match Google's shape.
+ *
+ * Research north star (not this file's job): reverse BotGuard seal_fn + env_vector
+ * so mint is content-correct and single-session TL is stable — see
+ * docs/BOTGUARD_SEAL_REVERSE.md. Parallel mint race here is a product bridge only.
  */
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
@@ -14,6 +18,9 @@ import {
   CookieJar,
   resolveProxy,
   installProxy,
+  ensureNetworkDispatcher,
+  createSessionDispatcher,
+  formatFetchError,
   jarFetch,
   absUrl,
   batchUrl,
@@ -27,6 +34,10 @@ import {
   rankBgTokenCandidates,
   decodeR52,
 } from './botguardMint.js';
+import {
+  mintPureCalcToken,
+  applyPureCalcEnvDefaults,
+} from './bgPureCalcMint.js';
 import { OPENAUTH, RPC } from './env.js';
 
 export function initialPostAuthReferer(documentUrl) {
@@ -48,15 +59,17 @@ export function advancePostAuthNavigation(
 }
 
 /**
- * Resolve mint host for zero-browser path.
- * Default is always jsdom+env.js (criterion 1+4). Chrome/CDP is never default.
- * OPENCODE_MINT_ENGINE=jsdom|env forces jsdom; any other value is ignored on zero path
- * (use OPENCODE_LOGIN_MODE=pure|browser for Chromium-assisted fallback).
+ * Resolve mint host for zero-browser / pure-calc path.
+ * Default is always jsdom+env.js. Chrome/CDP mint is removed.
+ * OPENCODE_MINT_ENGINE:
+ *   jsdom|env|zero     → interpreter-only (compact afterR52)
+ *   purecalc|pure-calc → interpreter + in-VM chrome-band stream grow
  */
 export function resolveZeroMintEngine() {
   const raw = (process.env.OPENCODE_MINT_ENGINE || 'jsdom').toLowerCase();
+  if (raw === 'purecalc' || raw === 'pure-calc' || raw === 'calc') return 'purecalc';
   if (raw === 'jsdom' || raw === 'env' || raw === 'zero') return 'jsdom';
-  // Explicit non-jsdom engines are not allowed on absolute zero path
+  // chrome/pure engines no longer exist
   return 'jsdom';
 }
 
@@ -86,9 +99,14 @@ export function assertMiAcceptsToken(miResponseText) {
 }
 
 /**
- * Mint a BotGuard bang token inside jsdom + env.js (only JS host on zero path).
- * @param {{ email: string, html: string, pageUrl: string, cookie?: string }} pack
- * @returns {Promise<{ token: string, tokenCandidates: string[], engine: 'jsdom', bang: boolean, meta?: object }>}
+ * Mint a BotGuard bang token without Chromium.
+ *
+ * Engines (OPENCODE_MINT_ENGINE / pack.engine):
+ *   purecalc — jsdom interpreter mint + chrome-band afterR52 expand (default for purecalc mode)
+ *   jsdom    — interpreter mint only (compact ~1100 afterR52)
+ *
+ * @param {{ email: string, html: string, pageUrl: string, cookie?: string, engine?: string }} pack
+ * @returns {Promise<{ token: string, tokenCandidates: string[], engine: string, bang: boolean, meta?: object }>}
  */
 export async function mintAcceptedBgToken({
   email,
@@ -98,7 +116,109 @@ export async function mintAcceptedBgToken({
   jar,
   program,
   interpreter,
+  engine: engineOpt,
+  expand,
 }) {
+  const eng = String(
+    engineOpt ||
+      process.env.OPENCODE_MINT_ENGINE ||
+      resolveZeroMintEngine() ||
+      'jsdom'
+  ).toLowerCase();
+
+  // pure-calc path: no Chromium; interpreter mint (content residual, not length pad).
+  // Post-mint XOR expand defaults OFF (kills TL). Pass expand:true only for research.
+  if (eng === 'purecalc' || eng === 'pure-calc' || eng === 'calc') {
+    // Content residual path (2026-07-15): always applyPureCalcEnvDefaults —
+    // early snaps + DATE_FORCE_NEW=0 + TIMER_PAD=0 + TAGNAME=0.
+    // Product late multi-snap (500–1200) thrash prev and co-move mid flip.
+    // OPENCODE_MINT_LATE_SNAPS=1 / OPENCODE_MINT_REVERSE_BAND=1 still opt-in.
+    // OPENCODE_MINT_FAST=1 → short single-ish path via purecalc defaults + FAST.
+    applyPureCalcEnvDefaults();
+    const fast =
+      process.env.OPENCODE_MINT_FAST === '1' ||
+      process.env.OPENCODE_MINT_FAST === 'true';
+    if (process.env.OPENCODE_MINT_PRIME_ON_SNAP == null)
+      process.env.OPENCODE_MINT_PRIME_ON_SNAP = '0';
+    if (process.env.OPENCODE_MINT_EARLY_F == null)
+      process.env.OPENCODE_MINT_EARLY_F = '0';
+    if (process.env.OPENCODE_MINT_F_COUNT == null)
+      process.env.OPENCODE_MINT_F_COUNT = '0';
+    if (process.env.OPENCODE_MINT_SNAP_AFTER_15_MS == null)
+      process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = fast ? '80' : '100';
+    if (process.env.OPENCODE_BSC_LOAD_MS == null)
+      process.env.OPENCODE_BSC_LOAD_MS = fast ? '20' : '140';
+    // Multi-candidate MI is cheap vs re-mint.
+    if (process.env.OPENCODE_MI_CANDIDATES == null)
+      process.env.OPENCODE_MI_CANDIDATES = fast ? '2' : '6';
+    if (process.env.OPENCODE_MINT_CANDIDATE_LIMIT == null)
+      process.env.OPENCODE_MINT_CANDIDATE_LIMIT = fast ? '3' : '8';
+    if (fast) {
+      // Fast: fewer snaps / shorter collect (still purecalc content path).
+      if (process.env.OPENCODE_MINT_MULTI == null)
+        process.env.OPENCODE_MINT_MULTI = '0';
+      if (process.env.OPENCODE_MINT_ALL_CANDIDATES == null)
+        process.env.OPENCODE_MINT_ALL_CANDIDATES = '0';
+      if (process.env.BOTGUARD_COLLECT_MS == null)
+        process.env.BOTGUARD_COLLECT_MS = '200';
+    }
+    const cookieStr =
+      cookie ||
+      (jar && typeof jar.header === 'function'
+        ? jar.header(pageUrl) || jar.header('https://accounts.google.com/')
+        : '') ||
+      '';
+    // Always mintPureCalcToken: framing rank (fullGate>near>layout) + defaults.
+    // invm length-grow remains opt-in OPENCODE_PURECALC_INVM=1.
+    const invm =
+      process.env.OPENCODE_PURECALC_INVM === '1' ||
+      process.env.OPENCODE_PURECALC_INVM === 'true';
+    const mint = await mintPureCalcToken({
+      email,
+      html,
+      pageUrl,
+      cookie: cookieStr,
+      jar,
+      program,
+      interpreter,
+      invm,
+      expand: expand === true,
+    });
+    if (!mint.bang || !mint.token?.startsWith('!')) {
+      throw new LoginError(
+        'purecalc BotGuard mint failed (no ! token). ' +
+          JSON.stringify(mint.meta || {}).slice(0, 400)
+      );
+    }
+    const miToken = mint.token;
+    const cands = [];
+    const seen = new Set();
+    for (const t of [miToken, mint.tokenRaw, ...(mint.tokenCandidates || [])]) {
+      if (t?.startsWith('!') && !seen.has(t)) {
+        seen.add(t);
+        cands.push(t);
+      }
+    }
+    return {
+      token: miToken,
+      tokenRaw: mint.tokenRaw || miToken,
+      tokenCandidates: cands,
+      rankedCandidates:
+        mint.rankedCandidates ||
+        rankBgTokenCandidates(
+          cands,
+          Number(process.env.OPENCODE_MINT_CANDIDATE_LIMIT || 8)
+        ),
+      engine: 'purecalc',
+      bang: true,
+      expanded: !!mint.expanded,
+      invm: !!mint.invm,
+      framing: mint.framing,
+      framingRaw: mint.framingRaw,
+      meta: mint.meta,
+    };
+  }
+
   const pack = extractBotguardPack(html);
   pack.pageUrl = pageUrl;
   pack.email = email;
@@ -149,9 +269,14 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIX = join(__dirname, 'fixtures');
 
 export class LoginError extends Error {
-  constructor(message) {
+  /**
+   * @param {string} message
+   * @param {{ meta?: object }} [opts]
+   */
+  constructor(message, opts = {}) {
     super(message);
     this.name = 'LoginError';
+    if (opts.meta) this.meta = opts.meta;
   }
 }
 
@@ -563,13 +688,11 @@ export function extractCheckCookieUrl(b4Text) {
 }
 
 /**
- * Absolute zero-browser login.
+ * Absolute zero-browser / purecalc login (no Chromium).
  * Stages:
  *   1) undici OpenAuth → identifier HTML
- *   2) mintAcceptedBgToken (jsdom + env.js only — no Chromium process)
+ *   2) mintAcceptedBgToken (jsdom + env.js; purecalc enables in-VM grow)
  *   3) undici MI613e → B4hajb → google/callback → auth cookie
- *
- * Chromium-assisted login lives under OPENCODE_LOGIN_MODE=pure|browser only.
  *
  * @param {{email:string,password:string}} account
  * @param {{proxy?:string|null, onManualChallenge?:Function}} [opts]
@@ -580,13 +703,90 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     throw new LoginError('zero-browser login requires email and password');
   }
 
-  const proxy = opts.proxy !== undefined ? opts.proxy : resolveProxy();
-  const prev = installProxy(proxy);
+  const wantProxy = opts.proxy !== undefined ? opts.proxy : resolveProxy();
+  const net = await ensureNetworkDispatcher({ proxy: wantProxy });
+  // Session-scoped ProxyAgent for this login. Pass into every jarFetch/googleBatch.
+  // On unknown scheme, recreate agent once (never close the live one mid-flight).
+  let sessionDispatcher = createSessionDispatcher(net.proxy);
+  installProxy(net.proxy);
   const jar = new CookieJar();
+  const refreshSessionDispatcher = () => {
+    const next = createSessionDispatcher(net.proxy);
+    const old = sessionDispatcher;
+    sessionDispatcher = next;
+    installProxy(net.proxy);
+    setTimeout(() => {
+      try {
+        old?.close?.();
+      } catch {
+        /* ignore */
+      }
+    }, 15_000);
+    return next;
+  };
+  /** @param {string} url @param {object} [o] */
+  const sFetch = async (url, o = {}) => {
+    try {
+      return await jarFetch(jar, url, {
+        ...o,
+        dispatcher: sessionDispatcher,
+        retries: o.retries ?? 2,
+      });
+    } catch (e) {
+      if (/unknown scheme|client is destroyed/i.test(String(e.message || e))) {
+        refreshSessionDispatcher();
+        return jarFetch(jar, url, {
+          ...o,
+          dispatcher: sessionDispatcher,
+          retries: 3,
+        });
+      }
+      throw e;
+    }
+  };
+  /** session jar variant */
+  const sJarFetch = async (j, url, o = {}) => {
+    try {
+      return await jarFetch(j, url, {
+        ...o,
+        dispatcher: sessionDispatcher,
+        retries: o.retries ?? 2,
+      });
+    } catch (e) {
+      if (/unknown scheme|client is destroyed/i.test(String(e.message || e))) {
+        refreshSessionDispatcher();
+        return jarFetch(j, url, {
+          ...o,
+          dispatcher: sessionDispatcher,
+          retries: 3,
+        });
+      }
+      throw e;
+    }
+  };
+  const sBatch = async (j, o) => {
+    try {
+      return await googleBatch(j, { ...o, dispatcher: sessionDispatcher });
+    } catch (e) {
+      if (/unknown scheme|client is destroyed/i.test(String(e.message || e))) {
+        refreshSessionDispatcher();
+        return googleBatch(j, { ...o, dispatcher: sessionDispatcher });
+      }
+      throw e;
+    }
+  };
   const mintEngine = resolveZeroMintEngine();
   const meta = {
-    mode: 'zero-browser',
+    mode:
+      mintEngine === 'purecalc'
+        ? 'purecalc'
+        : 'zero-browser',
     mintEngine,
+    network: {
+      proxy: net.proxy,
+      mode: net.mode,
+      note: net.note || null,
+    },
     hops: [],
     mint: null,
     mint2: null,
@@ -594,16 +794,48 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     b4Status: null,
     cbStatus: null,
   };
+  if (net.note) {
+    console.warn('[login] network:', net.note);
+  }
 
-  try {
-    // ── Stage A+B+C: fresh OpenAuth session + jsdom mint + MI613e ──
-    // mint_tl_hunt (2026-07-14): jsdom MI TL:true is real but rare (~1/60) and
-    // only observed on *fresh* OAuth sessions (new html/wiz/jar each open).
-    // Retry must re-open identifier HTML, not re-mint on the same page pack.
+  const loginT0 = Date.now();
+  meta._t0 = loginT0;
+  // Stage A+B+C: fresh OpenAuth session + jsdom mint + MI613e
+  // purecalc: default serial single-session (PARALLEL=1). Parallel race is
+  // product bridge only — OPENCODE_MINT_PARALLEL=N (N>1) opts in.
+  // OPENCODE_MINT_FAST=1 → 1 try only. Explicit OPENCODE_MINT_TL_TRIES wins.
+  {
+    const fast =
+      process.env.OPENCODE_MINT_FAST === '1' ||
+      process.env.OPENCODE_MINT_FAST === 'true';
     const mintTries = Math.max(
       1,
-      Number(process.env.OPENCODE_MINT_TL_TRIES || opts.mintTlTries || 40)
+      Number(
+        process.env.OPENCODE_MINT_TL_TRIES ||
+          opts.mintTlTries ||
+          (fast ? 1 : 16)
+      )
     );
+    // purecalc default parallel=1 (serial single-session). Race is opt-in.
+    const purecalcEng =
+      mintEngine === 'purecalc' ||
+      mintEngine === 'pure-calc' ||
+      mintEngine === 'calc';
+    const parallelDefault = purecalcEng ? 1 : fast ? 1 : 8;
+    const parallel = Math.max(
+      1,
+      Math.min(
+        32,
+        Number(
+          process.env.OPENCODE_MINT_PARALLEL ||
+            opts.mintParallel ||
+            parallelDefault
+        )
+      )
+    );
+    meta.mintParallel = parallel;
+    meta.mintTriesBudget = mintTries;
+
     let mint1Token = null;
     let TL = null;
     let miAccept = null;
@@ -616,81 +848,102 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let r = null;
     /** @type {CookieJar} session jar for remaining hops after TL */
     let sessionJar = jar;
+    /** @type {object[]} */
     const miAttempts = [];
+    let nextTry = 0;
+    let doneTries = 0;
+    /** @type {null | {
+     *   tryJar: CookieJar,
+     *   mint1Token: string,
+     *   TL: string,
+     *   miText: string,
+     *   miAccept: object,
+     *   miParsed: object,
+     *   wiz: object,
+     *   pageUrl: string,
+     *   html: string,
+     *   mint1: object,
+     *   ranked: object[],
+     *   mt: number,
+     * }} */
+    let winner = null;
 
-    for (let mt = 0; mt < mintTries; mt++) {
-      // Fresh jar + OpenAuth hops each try (matches mint_tl_hunt open())
+    /**
+     * One independent OAuth + mint + multi-cand MI attempt.
+     * Own CookieJar so parallel workers never share session cookies.
+     * @param {number} mt
+     */
+    async function runMintMiAttempt(mt) {
+      if (winner) return null;
       const tryJar = new CookieJar();
       const appState = newState();
       const authUrl = OPENAUTH.authorizeBase + appState;
-      r = await jarFetch(tryJar, authUrl);
-      if (mt === 0) meta.hops.push({ step: 'authorize', status: r.status });
-      if (r.status !== 200) {
-        if (mt === mintTries - 1)
-          throw new LoginError('OpenAuth authorize HTTP ' + r.status);
-        continue;
+      let rr = await sJarFetch(tryJar, authUrl);
+      if (rr.status !== 200) {
+        return { err: 'authorize ' + rr.status, mt };
       }
+      if (winner) return null;
 
-      r = await jarFetch(tryJar, OPENAUTH.googleAuthorize, { referer: authUrl });
-      if (mt === 0) {
-        meta.hops.push({
-          step: 'google/authorize',
-          status: r.status,
-          loc: r.headers.get('location')?.slice(0, 80),
-        });
-      }
-      let loc = absUrl(OPENAUTH.googleAuthorize, r.headers.get('location'));
-      if (!loc) {
-        if (mt === mintTries - 1) throw new LoginError('missing Google OAuth location');
-        continue;
-      }
+      rr = await sJarFetch(tryJar, OPENAUTH.googleAuthorize, {
+        referer: authUrl,
+      });
+      let loc = absUrl(
+        OPENAUTH.googleAuthorize,
+        rr.headers.get('location')
+      );
+      if (!loc) return { err: 'missing oauth loc', mt };
+      if (winner) return null;
 
-      pageUrl = loc;
-      r = await jarFetch(tryJar, loc);
-      if (mt === 0) meta.hops.push({ step: 'oauth', status: r.status });
-      loc = absUrl(pageUrl, r.headers.get('location'));
+      let pUrl = loc;
+      rr = await sJarFetch(tryJar, loc);
+      loc = absUrl(pUrl, rr.headers.get('location'));
       let hops = 0;
-      while (loc && r.status >= 300 && r.status < 400 && hops < 8) {
-        pageUrl = loc;
-        r = await jarFetch(tryJar, loc);
-        if (mt === 0) meta.hops.push({ step: 'oauth-hop', status: r.status });
-        const next = absUrl(loc, r.headers.get('location'));
+      while (loc && rr.status >= 300 && rr.status < 400 && hops < 8) {
+        pUrl = loc;
+        rr = await sJarFetch(tryJar, loc);
+        const next = absUrl(loc, rr.headers.get('location'));
         if (!next) break;
         loc = next;
         hops++;
       }
-      if (r.status !== 200) {
-        if (mt === mintTries - 1)
-          throw new LoginError('identifier page HTTP ' + r.status);
-        continue;
+      if (rr.status !== 200) {
+        return { err: 'identifier HTTP ' + rr.status, mt };
       }
-      html = await r.text();
-      pageUrl = loc || pageUrl;
+      if (winner) return null;
 
-      wiz = extractWizContext(html, pageUrl);
-      if (!wiz?.at || !wiz?.fSid || !wiz?.bl || !wiz?.dsh) {
-        if (mt === mintTries - 1)
-          throw new LoginError('missing WIZ tokens (at/fSid/bl/dsh)');
-        continue;
+      const pageHtml = await rr.text();
+      pUrl = loc || pUrl;
+      const pageWiz = extractWizContext(pageHtml, pUrl);
+      if (!pageWiz?.at || !pageWiz?.fSid || !pageWiz?.bl || !pageWiz?.dsh) {
+        return { err: 'missing WIZ', mt };
       }
-      if (!wiz.rart || !wiz.continue || !wiz.client_id) {
-        if (mt === mintTries - 1)
-          throw new LoginError('missing OAuth page params (rart/continue/client_id)');
-        continue;
+      if (!pageWiz.rart || !pageWiz.continue || !pageWiz.client_id) {
+        return { err: 'missing oauth params', mt };
       }
+      if (winner) return null;
 
-      const bgPack = extractBotguardPack(html);
+      const bgPack = extractBotguardPack(pageHtml);
       const mint1 = await mintAcceptedBgToken({
         email: account.email,
-        html,
-        pageUrl,
+        html: pageHtml,
+        pageUrl: pUrl,
         jar: tryJar,
         cookie:
-          tryJar.header(pageUrl) || tryJar.header('https://accounts.google.com/'),
+          tryJar.header(pUrl) ||
+          tryJar.header('https://accounts.google.com/'),
         program: bgPack.program,
         interpreter: bgPack.interpreter,
+        engine: mintEngine,
+        expand: false,
       });
-      mint1Token = mint1.token;
+      if (winner) return null;
+      if (!mint1?.bang || !mint1.token?.startsWith('!')) {
+        return { err: 'mint no bang', mt };
+      }
+
+      // purecalc multi-snap seals 4–8 cands; TL often not rank#1 (body 14–20
+      // layout+mid vs thrash body≥24). Default 6 so product MI does not bury TL.
+      // Opt-down: OPENCODE_MI_CANDIDATES=2 for latency.
       const candLimit = Math.max(
         1,
         Number(process.env.OPENCODE_MI_CANDIDATES || 6)
@@ -702,127 +955,284 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               mint1.tokenCandidates || [mint1.token],
               candLimit
             );
-      meta.mint = {
-        engine: mint1.engine,
-        bang: mint1.bang,
-        len: mint1.token.length,
-        try: mt,
-        candidates: ranked.map((c) => ({
-          score: c.score,
-          prev: c.r52?.prev,
-          bodyLen: c.r52?.bodyLen,
-          len: c.token.length,
-        })),
-        detail: mint1.meta,
-      };
-      meta.hops.push({
-        step: 'mint1',
-        engine: mint1.engine,
-        len: mint1.token.length,
-        candidates: ranked.length,
-        try: mt,
-      });
 
-      // Skip browserinfo: can rotate session state and invalidate fresh BotGuard tokens.
-      // Natural accepted captures req56/req44 match the legacy fixture exactly:
-      // p37 session pairs contain app_domain (14 pairs). The current fixture
-      // omits that pair and consistently yields gf.uicd on this path.
-      // Multi-candidate MI: same session jar/wiz, try ranked bang tokens before
-      // re-opening a full OAuth identifier session (cheap vs mintTries reopen).
+      if (typeof opts.onProgress === 'function') {
+        try {
+          opts.onProgress({
+            phase: 'mint',
+            try: mt + 1,
+            tries: mintTries,
+            parallel,
+            engine: mint1.engine,
+            afterR52: mint1.framing?.afterR52Bytes,
+            email: account.email,
+          });
+        } catch {
+          /* ignore */
+        }
+      }
+
       const miUrl = batchUrl({
         rpcids: RPC.email,
         sourcePath: RPC.sourceIdentifier,
-        fSid: wiz.fSid,
-        bl: wiz.bl,
-        dsh: wiz.dsh,
+        fSid: pageWiz.fSid,
+        bl: pageWiz.bl,
+        dsh: pageWiz.dsh,
         hl: 'zh-CN',
       });
-      let gotTl = false;
-      for (let ci = 0; ci < ranked.length; ci++) {
-        const cand = ranked[ci];
-        mint1Token = cand.token;
+
+      // Fire ranked MI candidates in parallel (same session jar/wiz).
+      const miJobs = ranked.map(async (cand, ci) => {
+        if (winner) return null;
         const miParams = buildMi613eParams({
           email: account.email,
-          bgToken: mint1Token,
-          wiz,
+          bgToken: cand.token,
+          wiz: pageWiz,
           templateName: 'legacy',
         });
-        const miBody = batchBody(RPC.email, miParams, wiz.at);
-        r = await googleBatch(tryJar, {
+        const miBody = batchBody(RPC.email, miParams, pageWiz.at);
+        const miRes = await sBatch(tryJar, {
           url: miUrl,
-          dsh: wiz.dsh,
+          dsh: pageWiz.dsh,
           body: miBody,
-          referer: pageUrl,
+          referer: pUrl,
         });
-        miText = await r.text();
-        meta.miStatus = r.status;
-        miAccept = assertMiAcceptsToken(miText);
-        miParsed = parseWrbFr(miText, RPC.email);
-        lastUicd = miAccept.uicd;
+        const text = await miRes.text();
+        const accept = assertMiAcceptsToken(text);
+        const parsed = parseWrbFr(text, RPC.email);
+        return {
+          ci,
+          cand,
+          status: miRes.status,
+          text,
+          accept,
+          parsed,
+        };
+      });
+      const miResults = await Promise.all(miJobs);
+
+      for (const row of miResults) {
+        if (!row) continue;
         miAttempts.push({
           try: mt,
-          cand: ci,
-          status: r.status,
-          TL: !!miAccept.tlValue,
-          uicd: miAccept.uicd,
-          firstAuth: miAccept.firstAuth,
-          tokLen: mint1Token?.length,
-          prev: cand.r52?.prev ?? decodeR52(mint1Token)?.prev,
-          bodyLen: cand.r52?.bodyLen,
-          score: cand.score,
+          cand: row.ci,
+          status: row.status,
+          TL: !!row.accept.tlValue,
+          uicd: row.accept.uicd,
+          firstAuth: row.accept.firstAuth,
+          tokLen: row.cand.token?.length,
+          prev: row.cand.r52?.prev ?? decodeR52(row.cand.token)?.prev,
+          bodyLen: row.cand.r52?.bodyLen,
+          score: row.cand.score,
         });
-        meta.hops.push({
-          step: 'MI613e',
-          status: r.status,
-          try: mt,
-          cand: ci,
-          TL: !!miAccept.tlValue,
-          uicd: miAccept.uicd,
-          prev: cand.r52?.prev,
-        });
-        if (miParsed && !miParsed.empty && miAccept.tlValue) {
-          TL = miAccept.tlValue;
-          gotTl = true;
-          // Keep the successful session jar for B4hajb/callback (do not re-mint on a
-          // different cookie set — jar promote lost session edges in dual-login).
-          sessionJar = tryJar;
+        if (typeof opts.onProgress === 'function') {
           try {
-            jar.m.clear();
-            for (const [k, v] of tryJar.m.entries()) jar.m.set(k, v);
+            opts.onProgress({
+              phase: 'mi',
+              try: mt + 1,
+              tries: mintTries,
+              parallel,
+              cand: row.ci + 1,
+              TL: !!row.accept.tlValue,
+              uicd: row.accept.uicd,
+              email: account.email,
+            });
           } catch {
-            /* best-effort mirror into outer jar */
+            /* ignore */
           }
-          break;
         }
-        // Stop burning candidates on hard rejects that look session-level
-        if (r.status >= 400 && r.status !== 200) break;
+        if (
+          !winner &&
+          row.parsed &&
+          !row.parsed.empty &&
+          row.accept.tlValue
+        ) {
+          return {
+            tryJar,
+            mint1Token: row.cand.token,
+            TL: row.accept.tlValue,
+            miText: row.text,
+            miAccept: row.accept,
+            miParsed: row.parsed,
+            wiz: pageWiz,
+            pageUrl: pUrl,
+            html: pageHtml,
+            mint1,
+            ranked,
+            mt,
+          };
+        }
       }
-      if (gotTl) break;
+      return {
+        err: 'uicd',
+        mt,
+        lastUicd: miResults.some((x) => x?.accept?.uicd),
+        mint1,
+        ranked,
+      };
     }
+
+    const workerCount = Math.min(parallel, mintTries);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (!winner) {
+        const mt = nextTry++;
+        if (mt >= mintTries) return;
+        try {
+          const res = await runMintMiAttempt(mt);
+          doneTries++;
+          if (res?.TL && res.tryJar && !winner) {
+            winner = res;
+            return;
+          }
+          if (res?.lastUicd) lastUicd = true;
+          if (res?.mint1 && !meta.mint) {
+            meta.mint = {
+              engine: res.mint1.engine,
+              bang: res.mint1.bang,
+              len: res.mint1.token?.length,
+              try: mt,
+              invm: res.mint1.invm,
+              expanded: res.mint1.expanded,
+              afterR52: res.mint1.framing?.afterR52Bytes,
+              mid: res.mint1.framing?.midEqChromePrefix,
+              chromeBand: res.mint1.framing?.chromeBand,
+              growN: res.mint1.meta?.invmGrow,
+              candidates: (res.ranked || []).map((c) => ({
+                score: c.score,
+                prev: c.r52?.prev,
+                bodyLen: c.r52?.bodyLen,
+                len: c.token?.length,
+              })),
+              detail: res.mint1.meta,
+            };
+          }
+        } catch (e) {
+          doneTries++;
+          miAttempts.push({
+            try: mt,
+            err: String(e.message || e).slice(0, 160),
+          });
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    if (winner) {
+      mint1Token = winner.mint1Token;
+      TL = winner.TL;
+      miText = winner.miText;
+      miAccept = winner.miAccept;
+      miParsed = winner.miParsed;
+      wiz = winner.wiz;
+      pageUrl = winner.pageUrl;
+      html = winner.html;
+      sessionJar = winner.tryJar;
+      meta.mint = {
+        engine: winner.mint1.engine,
+        bang: winner.mint1.bang,
+        len: winner.mint1.token?.length,
+        try: winner.mt,
+        invm: winner.mint1.invm,
+        expanded: winner.mint1.expanded,
+        afterR52: winner.mint1.framing?.afterR52Bytes,
+        mid: winner.mint1.framing?.midEqChromePrefix,
+        chromeBand: winner.mint1.framing?.chromeBand,
+        growN: winner.mint1.meta?.invmGrow,
+        candidates: (winner.ranked || []).map((c) => ({
+          score: c.score,
+          prev: c.r52?.prev,
+          bodyLen: c.r52?.bodyLen,
+          len: c.token?.length,
+        })),
+        detail: winner.mint1.meta,
+        // true only when multi-worker race (PARALLEL>1); serial purecalc is false
+        parallelWin: parallel > 1,
+        serial: parallel <= 1,
+      };
+      meta.hops.push({
+        step: 'mint1',
+        engine: winner.mint1.engine,
+        len: winner.mint1.token?.length,
+        candidates: winner.ranked?.length,
+        try: winner.mt,
+        parallel,
+        afterR52: winner.mint1.framing?.afterR52Bytes,
+      });
+      meta.hops.push({
+        step: 'MI613e',
+        status: 200,
+        try: winner.mt,
+        TL: true,
+        parallel: true,
+      });
+      meta.miStatus = 200;
+      try {
+        jar.m.clear();
+        for (const [k, v] of winner.tryJar.m.entries()) jar.m.set(k, v);
+      } catch {
+        /* best-effort */
+      }
+      try {
+        installProxy(net.proxy);
+      } catch {
+        /* ignore */
+      }
+    }
+
     meta.miAttempts = miAttempts;
-    if (!miParsed || miParsed.empty) {
+    meta.ms = Date.now() - loginT0;
+    meta.mintTriesDone = doneTries;
+    if (!winner || !miParsed || miParsed.empty) {
       throw new LoginError(
-        'MI613e rejected (empty wrb). status=' +
-          (meta.miStatus || '?') +
-          ' tries=' +
-          mintTries +
-          ' body=' +
-          String(miText).slice(0, 200)
+        !miParsed || miParsed.empty
+          ? 'MI613e rejected (empty wrb). status=' +
+              (meta.miStatus || '?') +
+              ' tries=' +
+              mintTries +
+              ' parallel=' +
+              parallel +
+              ' body=' +
+              String(miText).slice(0, 200)
+          : 'MI613e missing TL (BotGuard mint not accepted). status=' +
+              (meta.miStatus || '?') +
+              ' uicd=' +
+              lastUicd +
+              ' tries=' +
+              mintTries +
+              ' parallel=' +
+              parallel +
+              ' done=' +
+              doneTries +
+              ' engine=' +
+              (meta.mint?.engine || mintEngine) +
+              ' ms=' +
+              meta.ms +
+              ' body=' +
+              String(miText).slice(0, 180).replace(/\n/g, '|'),
+        { meta }
       );
     }
-    const challenge = extractChallengePath(miParsed.data) || extractChallengePath(miText);
     if (!TL) {
       throw new LoginError(
-        'MI613e missing TL (jsdom mint not accepted). status=' +
+        'MI613e missing TL (BotGuard mint not accepted). status=' +
           (meta.miStatus || '?') +
           ' uicd=' +
           lastUicd +
           ' tries=' +
           mintTries +
-          ' engine=jsdom body=' +
-          String(miText).slice(0, 180).replace(/\n/g, '|')
+          ' parallel=' +
+          parallel +
+          ' engine=' +
+          (meta.mint?.engine || mintEngine) +
+          ' ms=' +
+          meta.ms +
+          ' body=' +
+          String(miText).slice(0, 180).replace(/\n/g, '|'),
+        { meta }
       );
     }
+    const challenge =
+      extractChallengePath(miParsed.data) || extractChallengePath(miText);
     if (challenge && !challenge.includes('/pwd')) {
       if (opts.onManualChallenge) {
         try {
@@ -883,10 +1293,19 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let pwdToken = mint1Token;
     let pwdWiz = wiz;
     let pwdHtml = '';
+    // Fresh session dispatcher for post-TL hops only. Multi-try mint can leave
+    // the pre-TL ProxyAgent in a bad undici state (unknown scheme on first
+    // pwd fetch even when the agent still looks alive).
     try {
-      const pwdRes = await jarFetch(sessionJar, pwdReferer, {
+      refreshSessionDispatcher();
+    } catch {
+      /* ignore */
+    }
+    try {
+      const pwdRes = await sJarFetch(sessionJar, pwdReferer, {
         referer: pageUrl,
         accept: 'text/html,application/xhtml+xml',
+        retries: 5,
       });
       pwdHtml = await pwdRes.text();
       const pw = extractWizContext(pwdHtml, pwdReferer);
@@ -917,6 +1336,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       const doPwdMint = process.env.OPENCODE_MINT_PWD_RETOKEN !== '0';
       if (doPwdMint) {
         try {
+          try {
+            installProxy(net.proxy);
+          } catch {
+            /* ignore */
+          }
           const bgPack2 = extractBotguardPack(pwdHtml);
           const mint2 = await mintAcceptedBgToken({
             email: account.email,
@@ -928,6 +1352,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               sessionJar.header('https://accounts.google.com/'),
             program: bgPack2.program,
             interpreter: bgPack2.interpreter,
+            engine: mintEngine,
+            expand: false,
           });
           meta.mint2 = {
             engine: mint2.engine,
@@ -936,6 +1362,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             via: 'pwd-page',
           };
           if (mint2.bang && mint2.token) pwdToken = mint2.token;
+          try {
+            installProxy(net.proxy);
+          } catch {
+            /* ignore */
+          }
         } catch (e) {
           meta.mint2 = { err: e.message, reused: true, via: 'pwd-page' };
         }
@@ -945,6 +1376,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     } catch (e) {
       meta.pwdPage = { err: e.message };
       meta.mint2 = { reused: true, len: pwdToken?.length, via: 'identifier-fallback' };
+      try {
+        installProxy(net.proxy);
+      } catch {
+        /* ignore */
+      }
     }
 
     const b4Params = buildB4hajbParams({
@@ -967,7 +1403,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       soc: false,
     });
     const b4Body = batchBody(RPC.password, b4Params, pwdWiz.at);
-    r = await googleBatch(sessionJar, {
+    r = await sBatch(sessionJar, {
       url: b4Url,
       dsh: pwdWiz.dsh,
       body: b4Body,
@@ -1050,7 +1486,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         let prevReferer = initialPostAuthReferer(pwdReferer || pageUrl);
         for (let i = 0; i < 20; i++) {
           const hopReferer = prevReferer;
-          r = await jarFetch(sessionJar, u, {
+          r = await sJarFetch(sessionJar, u, {
             referer: hopReferer,
             accept:
               'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
@@ -1082,7 +1518,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             if (loc2.includes('auth.opencode.ai') || loc2.includes('opencode.ai')) {
               const codeM = loc2.match(/[?&]code=([^&]+)/);
               if (codeM) {
-                const auth = await finishOpencodeCallback(sessionJar, loc2);
+                const auth = await finishOpencodeCallback(
+                  sessionJar,
+                  loc2,
+                  sessionDispatcher
+                );
                 if (auth) return authResult(auth, meta);
               }
               // form_post may land with id_token later
@@ -1097,16 +1537,26 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             const body = await r.text();
             try {
               const scratch = process.env.OPENCODE_SCRATCH;
-              if (scratch && (r.status === 401 || /SetSID/i.test(u))) {
+              if (
+                scratch &&
+                (r.status === 401 ||
+                  /SetSID|consent|oauth|Login/i.test(u) ||
+                  /id_token|consent/i.test(body.slice(0, 5000)))
+              ) {
                 const { writeFileSync } = await import('node:fs');
+                const tag = /SetSID/i.test(u)
+                  ? 'setsid'
+                  : /consent/i.test(u)
+                    ? 'consent'
+                    : 'hop';
                 writeFileSync(
                   scratch +
                     '/postauth_last_' +
                     r.status +
                     '_' +
-                    (u.includes('SetSID') ? 'setsid' : 'hop') +
+                    tag +
                     '.html',
-                  body.slice(0, 100000)
+                  body.slice(0, 200000)
                 );
               }
             } catch {
@@ -1122,6 +1572,34 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
             const jsTok = body.match(/id_token['"]\s*[:=]\s*['"]([^'"]+)/);
             if (jsTok) {
               idToken = jsTok[1];
+              break;
+            }
+            // OAuth consent SPA (gaiafe_materialnext): id_token lives in
+            // data-initial-setup-data / data-credential-response as
+            // ["id_token","eyJ..."] with HTML entities &quot; — not a form field.
+            const embedTok =
+              body.match(
+                /\[\\?&quot;id_token\\?&quot;,\s*\\?&quot;(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\\?&quot;/
+              ) ||
+              body.match(
+                /\["id_token",\s*"(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)"/
+              ) ||
+              body.match(
+                /id_token\\?&quot;,\s*\\?&quot;(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)/
+              );
+            if (embedTok) {
+              idToken = embedTok[1];
+              const st =
+                body.match(
+                  /\[\\?&quot;state\\?&quot;,\s*\\?&quot;([^\\&"]+)\\?&quot;/
+                ) ||
+                body.match(/\["state",\s*"([^"]+)"/);
+              if (st) providerState = st[1];
+              meta.hops.push({
+                step: 'consent-embed-id_token',
+                tokLen: idToken.length,
+                u: u.slice(0, 80),
+              });
               break;
             }
             // SetSID HTML: meta refresh + location.replace with \x3d / \/ escapes
@@ -1191,7 +1669,18 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               /<form[^>]+action=["']([^"']+)["'][^>]*>/i
             );
             if (action && !/Error 401/i.test(body)) {
-              const actionUrl = absUrl(u, action[1].replace(/&amp;/g, '&'));
+              let actionUrl = absUrl(u, action[1].replace(/&amp;/g, '&'));
+              // Skip non-http form actions (about:blank / javascript: → undici unknown scheme)
+              if (
+                !actionUrl ||
+                !/^https?:\/\//i.test(actionUrl)
+              ) {
+                meta.hops.push({
+                  step: 'post-auth-form-skip',
+                  action: String(action[1] || '').slice(0, 80),
+                });
+                break;
+              }
               // collect inputs
               const inputs = [
                 ...body.matchAll(
@@ -1206,7 +1695,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
                 break;
               }
               // POST the form (e.g. form_post to auth.opencode.ai)
-              r = await jarFetch(sessionJar, actionUrl, {
+              refreshSessionDispatcher();
+              r = await sJarFetch(sessionJar, actionUrl, {
                 method: 'POST',
                 contentType: 'application/x-www-form-urlencoded',
                 origin: new URL(u).origin,
@@ -1227,7 +1717,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
                 ) {
                   const codeM = loc3.match(/[?&]code=([^&]+)/);
                   if (codeM) {
-                    const auth = await finishOpencodeCallback(sessionJar, loc3);
+                    const auth = await finishOpencodeCallback(
+                      sessionJar,
+                      loc3,
+                      sessionDispatcher
+                    );
                     if (auth) return authResult(auth, meta);
                   }
                 }
@@ -1262,7 +1756,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     }
 
     if (!idToken) {
-      r = await jarFetch(
+      r = await sJarFetch(
         sessionJar,
         wiz.continue.replace('authuser=unknown', 'authuser=0'),
         {
@@ -1303,7 +1797,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       authuser: '0',
       prompt: 'none',
     }).toString();
-    r = await jarFetch(sessionJar, OPENAUTH.googleCallback, {
+    r = await sJarFetch(sessionJar, OPENAUTH.googleCallback, {
       method: 'POST',
       contentType: 'application/x-www-form-urlencoded',
       origin: 'https://accounts.google.com',
@@ -1312,34 +1806,30 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     });
     meta.cbStatus = r.status;
     meta.hops.push({ step: 'google/callback', status: r.status });
-    loc = absUrl(OPENAUTH.googleCallback, r.headers.get('location'));
-    for (let i = 0; i < 6 && loc; i++) {
-      r = await jarFetch(sessionJar, loc);
-      meta.hops.push({ step: 'opencode-hop', status: r.status, u: loc.slice(0, 100) });
+    let cbLoc = absUrl(OPENAUTH.googleCallback, r.headers.get('location'));
+    for (let i = 0; i < 6 && cbLoc; i++) {
+      r = await sJarFetch(sessionJar, cbLoc);
+      meta.hops.push({
+        step: 'opencode-hop',
+        status: r.status,
+        u: cbLoc.slice(0, 100),
+      });
       const auth = sessionJar.get('auth') || jar.get('auth');
       if (auth) return authResult(auth, meta);
-      loc = absUrl(loc, r.headers.get('location'));
+      cbLoc = absUrl(cbLoc, r.headers.get('location'));
     }
 
     const auth = jar.get('auth');
     if (!auth) throw new LoginError('callback completed but auth cookie missing');
+    meta.ms = Date.now() - loginT0;
     return authResult(auth, meta);
-  } finally {
-    if (prev) {
-      try {
-        const { setGlobalDispatcher } = await import('undici');
-        setGlobalDispatcher(prev);
-      } catch {
-        /* ignore */
-      }
-    }
   }
 }
 
-async function finishOpencodeCallback(jar, url) {
+async function finishOpencodeCallback(jar, url, dispatcher) {
   let u = url;
   for (let i = 0; i < 6; i++) {
-    const r = await jarFetch(jar, u);
+    const r = await jarFetch(jar, u, dispatcher ? { dispatcher } : {});
     const auth = jar.get('auth');
     if (auth) return auth;
     const loc = absUrl(u, r.headers.get('location'));
@@ -1350,6 +1840,10 @@ async function finishOpencodeCallback(jar, url) {
 }
 
 function authResult(authCookie, meta) {
+  if (meta && meta._t0 != null) {
+    meta.ms = Date.now() - meta._t0;
+    delete meta._t0;
+  }
   return {
     authCookie,
     expiresAt: Date.now() + 365 * 86400 * 1000,
