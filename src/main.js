@@ -27,8 +27,8 @@ process.env.OPENCODE_LOGIN_NO_FALLBACK = '1';
 delete process.env.OPENCODE_LOGIN_FALLBACK;
 
 // ── Login defaults (product purecalc LIVE 2026-07-17) ──
-// Research path: single snap @150, COLLECT=550, MULTI=0, ST0_MS=1 → dual bothFull
-// + mint-MI ≥80% stable (w2/w3). Do NOT force MULTI=1 / long COLLECT (layout thrash).
+// Research path: single snap @100, COLLECT=300, MULTI=0, ST0_MS=1 → dual bothFull
+// + mint-MI ≥80% stable. Do NOT force MULTI=1 / long COLLECT (layout thrash).
 // OPENCODE_MINT_FAST=1 restores sub-second single-try path.
 const _fast =
   process.env.OPENCODE_MINT_FAST === '1' ||
@@ -47,15 +47,16 @@ if (process.env.OPENCODE_MINT_PARALLEL === undefined) {
 if (process.env.OPENCODE_MI_CANDIDATES === undefined) {
   process.env.OPENCODE_MI_CANDIDATES = '1';
 }
-// Product framing band (applyPureCalcEnvDefaults same values if unset).
+// Product framing band. LIVE 2026-07-17: s100/c300 n5 TL=5/5, mint~240ms
+// (s150/c550 same TL, mint often ~1.1s). Prefer tighter snap for wall clock.
 if (process.env.OPENCODE_MINT_SNAP_OFFSETS === undefined) {
-  process.env.OPENCODE_MINT_SNAP_OFFSETS = '150';
+  process.env.OPENCODE_MINT_SNAP_OFFSETS = '100';
 }
 if (process.env.BOTGUARD_COLLECT_MS === undefined) {
-  process.env.BOTGUARD_COLLECT_MS = '550';
+  process.env.BOTGUARD_COLLECT_MS = '300';
 }
 if (process.env.OPENCODE_MINT_SNAP_AFTER_15_MS === undefined) {
-  process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = '100';
+  process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = '60';
 }
 // Multi-snap thrash kills layout (product default OFF). Opt-in research only.
 if (process.env.OPENCODE_MINT_MULTI === undefined) {
@@ -81,7 +82,7 @@ if (process.env.OPENCODE_ST0_RIC === undefined) {
   process.env.OPENCODE_ST0_RIC = '0';
 }
 if (process.env.OPENCODE_BSC_LOAD_MS === undefined) {
-  process.env.OPENCODE_BSC_LOAD_MS = '140';
+  process.env.OPENCODE_BSC_LOAD_MS = '80';
 }
 // Minimal shell default (LIVE n20 TL=20/20, mean mint ~270ms). Full 1.2MB
 // identifier HTML is research opt-in only (OPENCODE_MINT_FULL_HTML=1).
@@ -100,6 +101,11 @@ if (process.env.OPENCODE_PURECALC_INVM === undefined) {
 // Opt-in OPENCODE_MINT_PWD_RETOKEN=1 if B4 rejects without pwd-view token.
 if (process.env.OPENCODE_MINT_PWD_RETOKEN === undefined) {
   process.env.OPENCODE_MINT_PWD_RETOKEN = '0';
+}
+// Skip 1.2MB password HTML: B4 works with identifier wiz + pwd referer (LIVE n3).
+// Opt-out OPENCODE_SKIP_PWD_PAGE=0.
+if (process.env.OPENCODE_SKIP_PWD_PAGE === undefined) {
+  process.env.OPENCODE_SKIP_PWD_PAGE = '1';
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -126,7 +132,7 @@ function resolveLoginMode() {
 
 function loginModeLabel(mode = resolveLoginMode()) {
   if (mode === 'zero') return 'zero（jsdom compact，无浏览器进程）';
-  return 'purecalc（shell mint · s150/c550 · 无 Chromium）';
+  return 'purecalc（shell mint · s100/c300 · 无 Chromium）';
 }
 
 function getLoginConfig() {
@@ -139,8 +145,8 @@ function getLoginConfig() {
     accountsTxtExists: existsSync(ACCOUNTS_TXT),
     // product mint knobs (read-only for UI / debug)
     knobs: {
-      SNAP: process.env.OPENCODE_MINT_SNAP_OFFSETS || '150',
-      COLLECT: process.env.BOTGUARD_COLLECT_MS || '550',
+      SNAP: process.env.OPENCODE_MINT_SNAP_OFFSETS || '100',
+      COLLECT: process.env.BOTGUARD_COLLECT_MS || '300',
       MULTI: process.env.OPENCODE_MINT_MULTI || '0',
       ST0_MS: process.env.OPENCODE_ST0_MS || '1',
       TIMER_PAD: process.env.OPENCODE_MINT_TIMER_PAD || '0',

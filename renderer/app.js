@@ -320,10 +320,10 @@ function showKeys(key) {
     } else {
       applyLoginConfig({
         mode: 'purecalc',
-        label: 'purecalc（s150/c550 ST0_MS · 无 Chromium）',
+        label: 'purecalc（s100/c300 ST0_MS · 无 Chromium）',
         knobs: {
-          SNAP: '150',
-          COLLECT: '550',
+          SNAP: '100',
+          COLLECT: '300',
           MULTI: '0',
           ST0_MS: '1',
           TIMER_PAD: '0',
@@ -339,10 +339,10 @@ function showKeys(key) {
   } catch {
     applyLoginConfig({
       mode: 'purecalc',
-      label: 'purecalc（shell mint · s150/c550 · 无 Chromium）',
+      label: 'purecalc（shell mint · s100/c300 · 无 Chromium）',
       knobs: {
-        SNAP: '150',
-        COLLECT: '550',
+        SNAP: '100',
+        COLLECT: '300',
         MULTI: '0',
         ST0_MS: '1',
         TIMER_PAD: '0',

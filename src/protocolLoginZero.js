@@ -145,9 +145,9 @@ export async function mintAcceptedBgToken({
     if (process.env.OPENCODE_MINT_F_COUNT == null)
       process.env.OPENCODE_MINT_F_COUNT = '0';
     if (process.env.OPENCODE_MINT_SNAP_AFTER_15_MS == null)
-      process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = fast ? '80' : '100';
+      process.env.OPENCODE_MINT_SNAP_AFTER_15_MS = fast ? '40' : '60';
     if (process.env.OPENCODE_BSC_LOAD_MS == null)
-      process.env.OPENCODE_BSC_LOAD_MS = fast ? '20' : '140';
+      process.env.OPENCODE_BSC_LOAD_MS = fast ? '20' : '80';
     // Multi-candidate MI is cheap vs re-mint.
     if (process.env.OPENCODE_MI_CANDIDATES == null)
       process.env.OPENCODE_MI_CANDIDATES = fast ? '2' : '6';
@@ -1288,11 +1288,13 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let pwdToken = mint1Token;
     let pwdWiz = wiz;
     let pwdHtml = '';
-    // OPENCODE_SKIP_PWD_PAGE=1: try B4 with identifier wiz only (research).
-    // LIVE: first B4 often weak → fallback fetch adds cost; default OFF.
+    // Skip password-page HTML: B4 accepts identifier wiz + pwd referer (LIVE
+    // 2026-07-17 n3 ok). Saves ~200–400ms download of 1.2MB pwd HTML.
+    // Opt-out OPENCODE_SKIP_PWD_PAGE=0 if B4 rejects without pwd wiz.
+    // Default ON (product speed). Explicit "0"/"false" forces pwd fetch.
     const skipPwdPage =
-      process.env.OPENCODE_SKIP_PWD_PAGE === '1' ||
-      process.env.OPENCODE_SKIP_PWD_PAGE === 'true';
+      process.env.OPENCODE_SKIP_PWD_PAGE !== '0' &&
+      process.env.OPENCODE_SKIP_PWD_PAGE !== 'false';
     try {
       if (process.env.OPENCODE_FORCE_DISPATCHER_REFRESH === '1') {
         refreshSessionDispatcher();
@@ -1429,19 +1431,33 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     }
 
     let b4Pack = await runB4(pwdWiz, pwdReferer);
-    // If skip-pwd-page B4 looks empty/failed, fetch pwd HTML once and retry B4.
-    if (
-      skipPwdPage &&
-      (!b4Pack.text ||
-        b4Pack.text.length < 80 ||
-        /null\s*,\s*null|wrb\.fr.*null/i.test(b4Pack.text.slice(0, 400)))
-    ) {
-      hopMark('pwdPage-fallback', { reason: 'b4-weak' });
+    hopMark('B4hajb', {
+      status: b4Pack.status,
+      bodyLen: b4Pack.text?.length || 0,
+      via: skipPwdPage ? 'ident-wiz' : 'pwd-wiz',
+    });
+    // Skip-pwd fallback ONLY when B4 truly failed (no CheckCookie / id_token).
+    // Prior regex /null\s*,\s*null/ matched successful B4 nested JSON → false
+    // fallback (+2.5s pwd HTML + re-B4) on every skip-pwd run.
+    const b4LooksOk = (text) => {
+      if (!text || text.length < 80) return false;
+      if (extractCheckCookieUrl(text)) return true;
+      if (/"id_token","(eyJ[^"]+)"/.test(text)) return true;
+      if (/CheckCookie\?continue/i.test(text)) return true;
+      // Real empty wrb: short body or explicit er/400 without CheckCookie
+      if (/\[\"er\"/.test(text.slice(0, 200)) && text.length < 400) return false;
+      return false;
+    };
+    if (skipPwdPage && !b4LooksOk(b4Pack.text)) {
+      hopMark('pwdPage-fallback', {
+        reason: 'b4-no-checkcookie',
+        bodyLen: b4Pack.text?.length || 0,
+      });
       try {
         const pwdRes = await sJarFetch(sessionJar, pwdReferer, {
           referer: pageUrl,
           accept: 'text/html,application/xhtml+xml',
-          retries: 2,
+          retries: 1,
         });
         pwdHtml = await pwdRes.text();
         const pw = extractWizContext(pwdHtml, pwdReferer);
@@ -1459,13 +1475,16 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
           };
         }
         b4Pack = await runB4(pwdWiz, pwdReferer);
+        hopMark('B4hajb-retry', {
+          status: b4Pack.status,
+          bodyLen: b4Pack.text?.length || 0,
+        });
       } catch (e) {
         hopMark('pwdPage-fallback-err', { err: e.message?.slice?.(0, 80) });
       }
     }
     const b4Text = b4Pack.text;
     meta.b4Status = b4Pack.status;
-    hopMark('B4hajb', { status: b4Pack.status, bodyLen: b4Text.length });
     // Persist full B4 body for residual analysis (SCRATCH when set)
     try {
       const scratch = process.env.OPENCODE_SCRATCH;
@@ -1908,13 +1927,14 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       origin: 'https://accounts.google.com',
       referer: 'https://accounts.google.com/',
       body: cbBody,
-      retries: 2,
+      // latency path: single try; warm already ran during mint/B4
+      retries: 1,
     });
     meta.cbStatus = r.status;
     hopMark('google/callback', { status: r.status });
     let cbLoc = absUrl(OPENAUTH.googleCallback, r.headers.get('location'));
     for (let i = 0; i < 6 && cbLoc; i++) {
-      r = await sJarFetch(sessionJar, cbLoc, { retries: 2 });
+      r = await sJarFetch(sessionJar, cbLoc, { retries: 1 });
       hopMark('opencode-hop', {
         status: r.status,
         u: cbLoc.slice(0, 100),

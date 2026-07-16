@@ -155,7 +155,7 @@ test('mintPureCalcToken in-VM produces chrome-band afterR52 (no Chromium)', asyn
   assert.ok(mint.framing.r52.marker?.startsWith('6801077e00'));
 });
 
-test('applyPureCalcEnvDefaults ships product ST0_MS=1 + SNAP=150 COLLECT=550', () => {
+test('applyPureCalcEnvDefaults ships product ST0_MS=1 + SNAP=100 COLLECT=300', () => {
   // Isolate: clear knobs then re-apply shipped defaults (real entry).
   const keys = [
     'OPENCODE_ST0_MS',
@@ -175,8 +175,8 @@ test('applyPureCalcEnvDefaults ships product ST0_MS=1 + SNAP=150 COLLECT=550', (
     assert.equal(process.env.OPENCODE_ST0_MS, '1', 'ST0_MS default');
     assert.equal(process.env.OPENCODE_ST0_RIC, '0', 'ST0_RIC stays off');
     assert.equal(process.env.OPENCODE_MINT_TIMER_PAD, '0');
-    assert.equal(process.env.OPENCODE_MINT_SNAP_OFFSETS, '150');
-    assert.equal(process.env.BOTGUARD_COLLECT_MS, '550');
+    assert.equal(process.env.OPENCODE_MINT_SNAP_OFFSETS, '100');
+    assert.equal(process.env.BOTGUARD_COLLECT_MS, '300');
     assert.equal(process.env.OPENCODE_MINT_MULTI, '0');
     assert.equal(process.env.OPENCODE_MINT_COLLECT_PAD, '1');
     assert.equal(process.env.OPENCODE_MINT_FIRST_SNAP_ONLY, '1');

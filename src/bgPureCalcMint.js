@@ -509,9 +509,9 @@ export function applyPureCalcEnvDefaults() {
               ? "150,160"
               : multi
                 ? "150,160,170"
-                : // LIVE collect_window_ab: c500_s150 fullRate=0.17 body16lm;
-                  // c500_s160 lmRate=0.25 (body often 14–15); c800 thrash.
-                  "150";
+                : // LIVE 2026-07-17 speed: s100/c300 n5 TL=5/5 mint~240ms;
+                  // s150/c550 same TL but mint often ~1.1s wall.
+                  "100";
     }
     if (process.env.BOTGUARD_COLLECT_MS == null)
       process.env.BOTGUARD_COLLECT_MS =
@@ -521,11 +521,11 @@ export function applyPureCalcEnvDefaults() {
           : process.env.OPENCODE_MINT_WIDE_SNAPS === "1" ||
               process.env.OPENCODE_MINT_WIDE_SNAPS === "true"
             ? "900"
-            : // LIVE body16_full_ab n15: c550/c600 fullN=2 body16p=2 meanPrev=49.6;
-              // c500 fullN=0 (lm body 14); c800 thrash. Prefer 550.
-              "550";
+            : // LIVE s100/c300 product speed (was 550).
+              "300";
     // LIVE 2026-07-17 speed: FULL_HTML=0 minimal shell mean mint ~220ms vs
-    // full1 ~650ms (jsdom parse 1.2MB). n20 mint+MI TL=20/20 under s150/c550.
+    // full1 ~650ms (jsdom parse 1.2MB). n20 mint+MI TL=20/20 under s150/c550;
+    // product snap now s100/c300 (same TL, faster).
     // Opt-in OPENCODE_MINT_FULL_HTML=1 for host-digest research only.
     if (process.env.OPENCODE_MINT_FULL_HTML == null)
       process.env.OPENCODE_MINT_FULL_HTML = "0";

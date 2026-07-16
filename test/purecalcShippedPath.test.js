@@ -141,7 +141,7 @@ test('loginAccountZeroBrowser exposes hopMs stage timing on meta', () => {
   );
 });
 
-test('Electron GUI main.js ships product purecalc knobs (ST0_MS + s150/c550)', () => {
+test('Electron GUI main.js ships product purecalc knobs (ST0_MS + s100/c300)', () => {
   const main = read('src/main.js');
   // Must set product band — not legacy MULTI=1 / COLLECT=1500 thrash
   assert.ok(
@@ -153,13 +153,18 @@ test('Electron GUI main.js ships product purecalc knobs (ST0_MS + s150/c550)', (
   );
   assert.ok(
     main.includes("OPENCODE_MINT_SNAP_OFFSETS") &&
-      (main.includes("= '150'") || main.includes('= "150"')),
-    'GUI must default SNAP=150'
+      (main.includes("= '100'") || main.includes('= "100"')),
+    'GUI must default SNAP=100'
   );
   assert.ok(
     main.includes('BOTGUARD_COLLECT_MS') &&
-      (main.includes("= '550'") || main.includes('= "550"')),
-    'GUI must default COLLECT=550'
+      (main.includes("= '300'") || main.includes('= "300"')),
+    'GUI must default COLLECT=300'
+  );
+  assert.ok(
+    main.includes('OPENCODE_SKIP_PWD_PAGE') &&
+      (main.includes("= '1'") || main.includes('= "1"')),
+    'GUI must default SKIP_PWD_PAGE=1'
   );
   // MULTI thrash must not be forced ON
   assert.ok(

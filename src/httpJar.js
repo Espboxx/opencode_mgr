@@ -627,10 +627,19 @@ export async function googleBatch(jar, { url, dsh, body, referer, dispatcher }) 
     cookie: jar.header(url),
     referer: referer || 'https://accounts.google.com/',
   });
+  // Accept-Encoding on XHR: undici decompresses; smaller MI/B4 payloads over proxy.
+  if (!headers['Accept-Encoding'] && !headers['accept-encoding']) {
+    headers['Accept-Encoding'] = 'gzip, deflate, br';
+  }
   // buildGoogleXhrHeaders already sets Cookie; attach session/sticky dispatcher
   // (bare global after multi-mint purecalc → unknown scheme on B4/MI).
+  // Retries: 2 default (was 5 × 200ms backoff — multi-second floor on blips).
+  const maxTries = Math.max(
+    1,
+    Number(process.env.OPENCODE_BATCH_RETRIES || 2)
+  );
   let lastErr;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < maxTries; i++) {
     try {
       let d = dispatcher || getActiveDispatcher();
       if (!d) {
@@ -661,7 +670,7 @@ export async function googleBatch(jar, { url, dsh, body, referer, dispatcher }) 
           /* ignore */
         }
       }
-      if (i + 1 < 5) await new Promise((r) => setTimeout(r, 200 * (i + 1)));
+      if (i + 1 < maxTries) await new Promise((r) => setTimeout(r, 50 * (i + 1)));
     }
   }
   throw new Error(formatFetchError(lastErr, url));
