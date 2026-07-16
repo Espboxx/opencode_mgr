@@ -1259,8 +1259,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     if (miPairs.state) wiz.state = miPairs.state;
     if (miPairs.nonce) wiz.nonce = miPairs.nonce;
 
-    // Load password challenge HTML so B4 uses the pwd-view at/fSid/bl
-    // (identifier tokens alone produce wrb null [3] even after MI TL).
+    // Password challenge referer URL (also used as B4 referer).
     // chrome_click_next: empty checkConnection/checkedDomains + pstMsg=0.
     const pwdReferer =
       'https://accounts.google.com/v3/signin/challenge/pwd?' +
@@ -1289,8 +1288,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let pwdToken = mint1Token;
     let pwdWiz = wiz;
     let pwdHtml = '';
-    // Rebuild session dispatcher only if prior multi-mint left it dead.
-    // Always-refresh costs a new TLS to proxy (~100–300ms) on every login.
+    // OPENCODE_SKIP_PWD_PAGE=1: try B4 with identifier wiz only (research).
+    // LIVE: first B4 often weak → fallback fetch adds cost; default OFF.
+    const skipPwdPage =
+      process.env.OPENCODE_SKIP_PWD_PAGE === '1' ||
+      process.env.OPENCODE_SKIP_PWD_PAGE === 'true';
     try {
       if (process.env.OPENCODE_FORCE_DISPATCHER_REFRESH === '1') {
         refreshSessionDispatcher();
@@ -1299,10 +1301,16 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       /* ignore */
     }
     try {
+      if (skipPwdPage) {
+        hopMark('pwdPage-skip', { via: 'identifier-wiz' });
+        meta.pwdPage = { skipped: true, via: 'identifier-wiz' };
+        meta.mint2 = { reused: true, len: pwdToken?.length, via: 'identifier' };
+        hopMark('mint2-skip', { reused: true });
+      } else {
       const pwdRes = await sJarFetch(sessionJar, pwdReferer, {
         referer: pageUrl,
         accept: 'text/html,application/xhtml+xml',
-        retries: 3,
+        retries: 2,
       });
       pwdHtml = await pwdRes.text();
       hopMark('pwdPage', { status: pwdRes.status, len: pwdHtml.length });
@@ -1380,6 +1388,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         meta.mint2 = { reused: true, len: pwdToken?.length, via: 'identifier' };
         hopMark('mint2-skip', { reused: true });
       }
+      } // end !skipPwdPage
     } catch (e) {
       meta.pwdPage = { err: e.message };
       meta.mint2 = { reused: true, len: pwdToken?.length, via: 'identifier-fallback' };
@@ -1390,35 +1399,73 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       }
     }
 
-    const b4Params = buildB4hajbParams({
-      password: account.password,
-      bgToken: pwdToken,
-      wiz: pwdWiz,
-      TL,
-      sessionPairs: miPairs,
-    });
-    // chrome_b4_full_capture: B4 URL must carry TL= query (64-char); live
-    // chrome omits soc-* on password hop.
-    const b4Url = batchUrl({
-      rpcids: RPC.password,
-      sourcePath: RPC.sourcePassword,
-      fSid: pwdWiz.fSid,
-      bl: pwdWiz.bl,
-      dsh: pwdWiz.dsh,
-      hl: 'zh-CN',
-      TL,
-      soc: false,
-    });
-    const b4Body = batchBody(RPC.password, b4Params, pwdWiz.at);
-    r = await sBatch(sessionJar, {
-      url: b4Url,
-      dsh: pwdWiz.dsh,
-      body: b4Body,
-      referer: pwdReferer,
-    });
-    const b4Text = await r.text();
-    meta.b4Status = r.status;
-    hopMark('B4hajb', { status: r.status, bodyLen: b4Text.length });
+    async function runB4(wizForB4, refererForB4) {
+      const b4Params = buildB4hajbParams({
+        password: account.password,
+        bgToken: pwdToken,
+        wiz: wizForB4,
+        TL,
+        sessionPairs: miPairs,
+      });
+      const b4Url = batchUrl({
+        rpcids: RPC.password,
+        sourcePath: RPC.sourcePassword,
+        fSid: wizForB4.fSid,
+        bl: wizForB4.bl,
+        dsh: wizForB4.dsh,
+        hl: 'zh-CN',
+        TL,
+        soc: false,
+      });
+      const b4Body = batchBody(RPC.password, b4Params, wizForB4.at);
+      const b4Res = await sBatch(sessionJar, {
+        url: b4Url,
+        dsh: wizForB4.dsh,
+        body: b4Body,
+        referer: refererForB4,
+      });
+      const text = await b4Res.text();
+      return { status: b4Res.status, text };
+    }
+
+    let b4Pack = await runB4(pwdWiz, pwdReferer);
+    // If skip-pwd-page B4 looks empty/failed, fetch pwd HTML once and retry B4.
+    if (
+      skipPwdPage &&
+      (!b4Pack.text ||
+        b4Pack.text.length < 80 ||
+        /null\s*,\s*null|wrb\.fr.*null/i.test(b4Pack.text.slice(0, 400)))
+    ) {
+      hopMark('pwdPage-fallback', { reason: 'b4-weak' });
+      try {
+        const pwdRes = await sJarFetch(sessionJar, pwdReferer, {
+          referer: pageUrl,
+          accept: 'text/html,application/xhtml+xml',
+          retries: 2,
+        });
+        pwdHtml = await pwdRes.text();
+        const pw = extractWizContext(pwdHtml, pwdReferer);
+        if (pw?.at && pw?.fSid) {
+          pwdWiz = {
+            ...wiz,
+            ...pw,
+            continue: pw.continue || wiz.continue,
+            client_id: pw.client_id || wiz.client_id,
+            nonce: pw.nonce || wiz.nonce,
+            state: pw.state || wiz.state,
+            redirect_uri: pw.redirect_uri || wiz.redirect_uri,
+            rart: pw.rart || wiz.rart,
+            dsh: pw.dsh || wiz.dsh,
+          };
+        }
+        b4Pack = await runB4(pwdWiz, pwdReferer);
+      } catch (e) {
+        hopMark('pwdPage-fallback-err', { err: e.message?.slice?.(0, 80) });
+      }
+    }
+    const b4Text = b4Pack.text;
+    meta.b4Status = b4Pack.status;
+    hopMark('B4hajb', { status: b4Pack.status, bodyLen: b4Text.length });
     // Persist full B4 body for residual analysis (SCRATCH when set)
     try {
       const scratch = process.env.OPENCODE_SCRATCH;
@@ -1481,12 +1528,21 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     meta.b4ExtractOk = !!continueUrl;
 
     if (!idToken) {
-      // Prefer B4 CheckCookie URL first (shortest path to consent + cookies).
-      // Avoid probing wiz.continue / synthetic CheckCookie unless primary fails —
-      // each failed chain costs multi-second RTT.
+      // Post-auth entry order (speed):
+      // 1) nestedConsent from CheckCookie?continue= — jump straight to consent SPA
+      //    (skips CheckCookie+SetSID ~0.4–0.5s when cookies already on jar after B4).
+      // 2) Full CheckCookie URL (sets SID family if (1) fails).
+      // 3) wiz.continue fallback only if B4 extract failed.
+      // OPENCODE_POSTAUTH_CHECKCOOKIE=1 forces CheckCookie-first (old path).
+      const forceCc =
+        process.env.OPENCODE_POSTAUTH_CHECKCOOKIE === '1' ||
+        process.env.OPENCODE_POSTAUTH_CHECKCOOKIE === 'true';
       const hops2 = [];
+      if (!forceCc && nestedConsent && /consent|oauth/i.test(nestedConsent)) {
+        hops2.push(nestedConsent);
+      }
       if (continueUrl) hops2.push(continueUrl);
-      else if (wiz.continue) {
+      if (!hops2.length && wiz.continue) {
         const c0 = wiz.continue.replace(/authuser=unknown/g, 'authuser=0');
         hops2.push(c0);
         if (TL) {
@@ -1501,6 +1557,14 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         let u = u0;
         // HTTP redirects preserve the initiating-document Referer; meta refresh updates it.
         let prevReferer = initialPostAuthReferer(pwdReferer || pageUrl);
+        hopMark('post-auth-start', {
+          u: u0.slice(0, 100),
+          via: /consent/i.test(u0)
+            ? 'nested-consent'
+            : /CheckCookie/i.test(u0)
+              ? 'checkcookie'
+              : 'continue',
+        });
         for (let i = 0; i < 20; i++) {
           const hopReferer = prevReferer;
           r = await sJarFetch(sessionJar, u, {
