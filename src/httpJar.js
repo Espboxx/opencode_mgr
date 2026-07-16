@@ -222,14 +222,15 @@ function makeDispatcher(proxy) {
   }
   try {
     // Keep-alive pool: login does many sequential Google hops; reuse TLS to proxy.
+    // Larger connect timeout avoids mid-chain proxy blips that force full re-login.
     return new ProxyAgent({
       uri,
       requestTls: { rejectUnauthorized: true },
-      connect: { timeout: 15_000 },
-      connections: 32,
+      connect: { timeout: 20_000 },
+      connections: 64,
       pipelining: 1,
-      keepAliveTimeout: 60_000,
-      keepAliveMaxTimeout: 120_000,
+      keepAliveTimeout: 90_000,
+      keepAliveMaxTimeout: 180_000,
     });
   } catch {
     return new ProxyAgent(uri);
@@ -427,6 +428,8 @@ export function buildJarFetchHeaders(url, opts = {}, cookie = '') {
   const isAccountsNavigation = isAccountsGoogle && isNav;
   const headers = {
     'user-agent': CHROME_UA,
+    // undici auto-decompresses; gzip/br cuts multi-MB gaia HTML download time
+    'accept-encoding': opts.acceptEncoding || 'gzip, deflate, br',
     accept:
       opts.accept ||
       'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
@@ -483,7 +486,16 @@ export async function jarFetch(jar, url, opts = {}) {
   const method = opts.method || 'GET';
   const headers = buildJarFetchHeaders(url, opts, jar.header(url));
 
-  const retries = opts.retries ?? 5;
+  // Default 2 retries (was 5): login is latency-sensitive; recover once then fail.
+  // Override: OPENCODE_FETCH_RETRIES or opts.retries.
+  const retries = Math.max(
+    1,
+    Number(
+      opts.retries ??
+        process.env.OPENCODE_FETCH_RETRIES ??
+        2
+    )
+  );
   let lastErr;
   for (let i = 0; i < retries; i++) {
     try {
@@ -530,7 +542,8 @@ export async function jarFetch(jar, url, opts = {}) {
         }
       }
       if (i + 1 < retries) {
-        await new Promise((r) => setTimeout(r, 200 * (i + 1)));
+        // Short backoff: 50ms, 100ms (was 200/400/…) — proxy blips recover fast
+        await new Promise((r) => setTimeout(r, 50 * (i + 1)));
       }
     }
   }

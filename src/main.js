@@ -34,20 +34,18 @@ const _fast =
   process.env.OPENCODE_MINT_FAST === '1' ||
   process.env.OPENCODE_MINT_FAST === 'true';
 if (process.env.OPENCODE_MINT_TL_TRIES === undefined) {
-  // purecalc first-try TL often ~70–90%; parallel race covers residual.
-  // Fewer serial tries once PARALLEL is high (wall ≈ 1 mint + OAuth).
-  process.env.OPENCODE_MINT_TL_TRIES = _fast ? '1' : '8';
+  // First-try TL often high under product knobs; serial path is wall-optimal.
+  // Retry budget for residual uicd (not parallel multi-OAuth thrash).
+  process.env.OPENCODE_MINT_TL_TRIES = _fast ? '1' : '4';
 }
-// Parallel OAuth+mint+MI race. Wall-clock ≈ one try when any worker hits TL.
-// Cap 32 via env. Set 1 for pure serial.
-// Default 3 (not 6/8): each worker is full OAuth+jsdom mint — too many thrash
-// CPU and can *raise* wall time. Profile: mint~1.5s oauth~1.5s; parallel=3 enough.
+// LIVE hop A/B: PARALLEL=1 vs 2 vs 3 same ~10.5s wall (first-try TL path).
+// Serial default avoids N× OAuth bandwidth; opt-in OPENCODE_MINT_PARALLEL>1.
 if (process.env.OPENCODE_MINT_PARALLEL === undefined) {
-  process.env.OPENCODE_MINT_PARALLEL = _fast ? '1' : '3';
+  process.env.OPENCODE_MINT_PARALLEL = '1';
 }
-// Single-snap product usually 1 cand; 3 is enough without serial MI thrash.
+// Single-snap product: 1 MI cand is enough (ranked primary is the seal).
 if (process.env.OPENCODE_MI_CANDIDATES === undefined) {
-  process.env.OPENCODE_MI_CANDIDATES = '3';
+  process.env.OPENCODE_MI_CANDIDATES = '1';
 }
 // Product framing band (applyPureCalcEnvDefaults same values if unset).
 if (process.env.OPENCODE_MINT_SNAP_OFFSETS === undefined) {
@@ -148,9 +146,9 @@ function getLoginConfig() {
       TIMER_PAD: process.env.OPENCODE_MINT_TIMER_PAD || '0',
       COLLECT_PAD: process.env.OPENCODE_MINT_COLLECT_PAD || '1',
       FULL_HTML: process.env.OPENCODE_MINT_FULL_HTML || '0',
-      TL_TRIES: process.env.OPENCODE_MINT_TL_TRIES || '8',
-      PARALLEL: process.env.OPENCODE_MINT_PARALLEL || '3',
-      MI_CANDS: process.env.OPENCODE_MI_CANDIDATES || '3',
+      TL_TRIES: process.env.OPENCODE_MINT_TL_TRIES || '4',
+      PARALLEL: process.env.OPENCODE_MINT_PARALLEL || '1',
+      MI_CANDS: process.env.OPENCODE_MI_CANDIDATES || '1',
     },
   };
 }
@@ -238,8 +236,8 @@ async function ensureSession(record, opts = {}) {
     { email: record.email, password: record.password },
     {
       mode,
-      mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 8),
-      mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 3),
+      mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 4),
+      mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 1),
       onProgress: (p) => {
         const par =
           p?.parallel && p.parallel > 1 ? ` ×${p.parallel}` : '';
@@ -384,8 +382,8 @@ async function addAccount(account) {
       { email: account.email, password: account.password },
       {
         mode,
-        mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 8),
-        mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 3),
+        mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 4),
+        mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 1),
         onProgress: (p) => {
           const par =
             p?.parallel && p.parallel > 1 ? ` ×${p.parallel}` : '';

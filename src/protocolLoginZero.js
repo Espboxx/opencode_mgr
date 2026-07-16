@@ -902,6 +902,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
 
       rr = await sJarFetch(tryJar, OPENAUTH.googleAuthorize, {
         referer: authUrl,
+        retries: 2,
       });
       let loc = absUrl(
         OPENAUTH.googleAuthorize,
@@ -911,12 +912,13 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       if (winner) return null;
 
       let pUrl = loc;
-      rr = await sJarFetch(tryJar, loc);
+      // OAuth redirect chain: manual hop but no body read on 3xx (headers only).
+      rr = await sJarFetch(tryJar, loc, { retries: 2 });
       loc = absUrl(pUrl, rr.headers.get('location'));
       let hops = 0;
       while (loc && rr.status >= 300 && rr.status < 400 && hops < 8) {
         pUrl = loc;
-        rr = await sJarFetch(tryJar, loc);
+        rr = await sJarFetch(tryJar, loc, { retries: 2 });
         const next = absUrl(loc, rr.headers.get('location'));
         if (!next) break;
         loc = next;
@@ -997,9 +999,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         hl: 'zh-CN',
       });
 
-      // Fire ranked MI candidates in parallel (same session jar/wiz).
-      const miJobs = ranked.map(async (cand, ci) => {
+      // Serial MI on ranked cands — stop on first TL (avoid N parallel batch RTTs).
+      let lastUicdLocal = false;
+      for (let ci = 0; ci < ranked.length; ci++) {
         if (winner) return null;
+        const cand = ranked[ci];
         const miParams = buildMi613eParams({
           email: account.email,
           bgToken: cand.token,
@@ -1016,30 +1020,17 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
         const text = await miRes.text();
         const accept = assertMiAcceptsToken(text);
         const parsed = parseWrbFr(text, RPC.email);
-        return {
-          ci,
-          cand,
-          status: miRes.status,
-          text,
-          accept,
-          parsed,
-        };
-      });
-      const miResults = await Promise.all(miJobs);
-
-      for (const row of miResults) {
-        if (!row) continue;
         miAttempts.push({
           try: mt,
-          cand: row.ci,
-          status: row.status,
-          TL: !!row.accept.tlValue,
-          uicd: row.accept.uicd,
-          firstAuth: row.accept.firstAuth,
-          tokLen: row.cand.token?.length,
-          prev: row.cand.r52?.prev ?? decodeR52(row.cand.token)?.prev,
-          bodyLen: row.cand.r52?.bodyLen,
-          score: row.cand.score,
+          cand: ci,
+          status: miRes.status,
+          TL: !!accept.tlValue,
+          uicd: accept.uicd,
+          firstAuth: accept.firstAuth,
+          tokLen: cand.token?.length,
+          prev: cand.r52?.prev ?? decodeR52(cand.token)?.prev,
+          bodyLen: cand.r52?.bodyLen,
+          score: cand.score,
         });
         if (typeof opts.onProgress === 'function') {
           try {
@@ -1048,28 +1039,24 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               try: mt + 1,
               tries: mintTries,
               parallel,
-              cand: row.ci + 1,
-              TL: !!row.accept.tlValue,
-              uicd: row.accept.uicd,
+              cand: ci + 1,
+              TL: !!accept.tlValue,
+              uicd: accept.uicd,
               email: account.email,
             });
           } catch {
             /* ignore */
           }
         }
-        if (
-          !winner &&
-          row.parsed &&
-          !row.parsed.empty &&
-          row.accept.tlValue
-        ) {
+        if (accept.uicd) lastUicdLocal = true;
+        if (parsed && !parsed.empty && accept.tlValue) {
           return {
             tryJar,
-            mint1Token: row.cand.token,
-            TL: row.accept.tlValue,
-            miText: row.text,
-            miAccept: row.accept,
-            miParsed: row.parsed,
+            mint1Token: cand.token,
+            TL: accept.tlValue,
+            miText: text,
+            miAccept: accept,
+            miParsed: parsed,
             wiz: pageWiz,
             pageUrl: pUrl,
             html: pageHtml,
@@ -1082,7 +1069,7 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       return {
         err: 'uicd',
         mt,
-        lastUicd: miResults.some((x) => x?.accept?.uicd),
+        lastUicd: lastUicdLocal,
         mint1,
         ranked,
       };
@@ -1446,8 +1433,16 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     let idToken = null;
     let providerState = wiz.state || pwdWiz.state;
 
-    const idm = b4Text.match(/"id_token","([^"]+)"/) || b4Text.match(/id_token=([^&"]+)/);
-    if (idm) idToken = idm[1];
+    // B4 body is often escaped JSON (\"id_token\",\"eyJ…\"); also bare query form.
+    const idm =
+      b4Text.match(/"id_token","(eyJ[^"]+)"/) ||
+      b4Text.match(/\\"id_token\\",\\"(eyJ[^\\"]+)/) ||
+      b4Text.match(/\["id_token","(eyJ[^"]+)"/) ||
+      b4Text.match(/id_token=([^&"\\]+)/);
+    if (idm) {
+      idToken = idm[1];
+      hopMark('b4-id_token', { tokLen: idToken.length });
+    }
 
     // B4 after TL+URL-TL fix returns nested CheckCookie URL inside escaped JSON:
     //   \"https://accounts.google.com/CheckCookie?continue\\u003dhttps://...
@@ -1486,10 +1481,12 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
     meta.b4ExtractOk = !!continueUrl;
 
     if (!idToken) {
+      // Prefer B4 CheckCookie URL first (shortest path to consent + cookies).
+      // Avoid probing wiz.continue / synthetic CheckCookie unless primary fails —
+      // each failed chain costs multi-second RTT.
       const hops2 = [];
       if (continueUrl) hops2.push(continueUrl);
-      // Also try continue with authuser=0 nested in CheckCookie if we have TL
-      if (wiz.continue) {
+      else if (wiz.continue) {
         const c0 = wiz.continue.replace(/authuser=unknown/g, 'authuser=0');
         hops2.push(c0);
         if (TL) {
@@ -1554,6 +1551,30 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
           // 200 and soft-fail 401 both carry HTML (SetSID refresh / consent form).
           // Prior code only parsed 200, so consent 401 aborted the hop chain.
           if (r.status === 200 || r.status === 401) {
+            // Speed: SetSID body is only needed for meta-refresh URL. When B4
+            // already gave nestedConsent (full consent URL with rapt/part), skip
+            // reading multi-KB SetSID HTML — Set-Cookie headers already applied.
+            if (
+              r.status === 200 &&
+              nestedConsent &&
+              /SetSID|ssdc=1/i.test(u) &&
+              /consent/i.test(nestedConsent)
+            ) {
+              try {
+                if (typeof r.body?.cancel === 'function') await r.body.cancel();
+                else await r.arrayBuffer();
+              } catch {
+                /* ignore drain */
+              }
+              hopMark('post-auth-setsid-fast', {
+                u: u.slice(0, 100),
+                to: nestedConsent.slice(0, 100),
+                cookiesN: sessionJar.entries().length,
+              });
+              prevReferer = u;
+              u = nestedConsent;
+              continue;
+            }
             const body = await r.text();
             try {
               const scratch = process.env.OPENCODE_SCRATCH;
@@ -1823,24 +1844,29 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       origin: 'https://accounts.google.com',
       referer: 'https://accounts.google.com/',
       body: cbBody,
+      retries: 2,
     });
     meta.cbStatus = r.status;
-    meta.hops.push({ step: 'google/callback', status: r.status });
+    hopMark('google/callback', { status: r.status });
     let cbLoc = absUrl(OPENAUTH.googleCallback, r.headers.get('location'));
     for (let i = 0; i < 6 && cbLoc; i++) {
-      r = await sJarFetch(sessionJar, cbLoc);
-      meta.hops.push({
-        step: 'opencode-hop',
+      r = await sJarFetch(sessionJar, cbLoc, { retries: 2 });
+      hopMark('opencode-hop', {
         status: r.status,
         u: cbLoc.slice(0, 100),
       });
       const auth = sessionJar.get('auth') || jar.get('auth');
-      if (auth) return authResult(auth, meta);
+      if (auth) {
+        hopMark('auth-cookie', { via: 'opencode-hop' });
+        meta.ms = Date.now() - loginT0;
+        return authResult(auth, meta);
+      }
       cbLoc = absUrl(cbLoc, r.headers.get('location'));
     }
 
     const auth = jar.get('auth');
     if (!auth) throw new LoginError('callback completed but auth cookie missing');
+    hopMark('auth-cookie', { via: 'final' });
     meta.ms = Date.now() - loginT0;
     return authResult(auth, meta);
   }

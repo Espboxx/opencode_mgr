@@ -116,6 +116,31 @@ test('MI TL hunt supports parallel race workers', () => {
   assert.ok(zero.includes('Promise.all'));
 });
 
+test('loginAccountZeroBrowser exposes hopMs stage timing on meta', () => {
+  const zero = read('src/protocolLoginZero.js');
+  assert.ok(zero.includes('hopMs'), 'meta.hopMs stage list required');
+  assert.ok(zero.includes('hopMark'), 'hopMark helper required');
+  assert.ok(
+    /hopMark\(\s*['"]mint1\+MI['"]/.test(zero) ||
+      zero.includes("hopMark('mint1+MI'"),
+    'must mark mint1+MI stage'
+  );
+  assert.ok(
+    zero.includes("hopMark('B4hajb'") || /hopMark\(\s*['"]B4hajb['"]/.test(zero),
+    'must mark B4hajb stage'
+  );
+  assert.ok(
+    zero.includes('OPENCODE_MINT_PWD_RETOKEN') &&
+      zero.includes("=== '1'"),
+    'pwd re-mint must be opt-in (default off for speed)'
+  );
+  assert.ok(
+    zero.includes('post-auth-setsid-fast') ||
+      zero.includes('setsid-fast'),
+    'SetSID fast-path when nestedConsent present'
+  );
+});
+
 test('Electron GUI main.js ships product purecalc knobs (ST0_MS + s150/c550)', () => {
   const main = read('src/main.js');
   // Must set product band — not legacy MULTI=1 / COLLECT=1500 thrash
@@ -141,15 +166,14 @@ test('Electron GUI main.js ships product purecalc knobs (ST0_MS + s150/c550)', (
     /OPENCODE_MINT_MULTI[\s\S]{0,120}['"]0['"]/.test(main),
     'GUI must default MULTI=0'
   );
-  // Speed defaults (2026-07-17): moderate parallel race (3) — not 6/8 thrash
+  // Speed defaults: serial PARALLEL=1 is wall-optimal when first-try TL is high
   assert.ok(
-    /OPENCODE_MINT_PARALLEL[\s\S]{0,100}['"]3['"]/.test(main) ||
-      main.includes("OPENCODE_MINT_PARALLEL = _fast ? '1' : '3'"),
-    'GUI must default PARALLEL=3 for speed'
+    /OPENCODE_MINT_PARALLEL[\s\S]{0,80}['"]1['"]/.test(main),
+    'GUI must default PARALLEL=1 for wall-clock'
   );
   assert.ok(
-    /OPENCODE_MI_CANDIDATES[\s\S]{0,40}['"]3['"]/.test(main),
-    'GUI must default MI_CANDIDATES=3'
+    /OPENCODE_MI_CANDIDATES[\s\S]{0,40}['"]1['"]/.test(main),
+    'GUI must default MI_CANDIDATES=1'
   );
   assert.ok(
     /OPENCODE_MINT_FULL_HTML[\s\S]{0,40}['"]0['"]/.test(main),
