@@ -1430,7 +1430,41 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       return { status: b4Res.status, text };
     }
 
-    let b4Pack = await runB4(pwdWiz, pwdReferer);
+    // Overlap B4 server work (~2s di) with TLS warm to auth.opencode + opencode.
+    // Real JWT callback is still ~1.5–2s server-side; warm only cuts cold connect.
+    // Opt-out: OPENCODE_WARM_POSTAUTH=0.
+    const doWarm =
+      process.env.OPENCODE_WARM_POSTAUTH !== '0' &&
+      process.env.OPENCODE_WARM_POSTAUTH !== 'false';
+    const warmDuringB4 = doWarm
+      ? Promise.all(
+          ['https://auth.opencode.ai/', 'https://opencode.ai/'].map(
+            async (u) => {
+              try {
+                const wr = await sJarFetch(sessionJar, u, {
+                  method: 'GET',
+                  retries: 1,
+                  timeoutMs: 3500,
+                  accept: '*/*',
+                  navigate: false,
+                });
+                try {
+                  if (typeof wr.body?.cancel === 'function')
+                    await wr.body.cancel();
+                  else await wr.arrayBuffer();
+                } catch {
+                  /* ignore */
+                }
+              } catch {
+                /* best-effort */
+              }
+            }
+          )
+        )
+      : Promise.resolve();
+
+    const b4Promise = runB4(pwdWiz, pwdReferer);
+    let b4Pack = await b4Promise;
     hopMark('B4hajb', {
       status: b4Pack.status,
       bodyLen: b4Pack.text?.length || 0,
@@ -1445,7 +1479,8 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       if (/"id_token","(eyJ[^"]+)"/.test(text)) return true;
       if (/CheckCookie\?continue/i.test(text)) return true;
       // Real empty wrb: short body or explicit er/400 without CheckCookie
-      if (/\[\"er\"/.test(text.slice(0, 200)) && text.length < 400) return false;
+      if (/\[\"er\"/.test(text.slice(0, 200)) && text.length < 400)
+        return false;
       return false;
     };
     if (skipPwdPage && !b4LooksOk(b4Pack.text)) {
@@ -1482,6 +1517,11 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
       } catch (e) {
         hopMark('pwdPage-fallback-err', { err: e.message?.slice?.(0, 80) });
       }
+    }
+    try {
+      await warmDuringB4;
+    } catch {
+      /* ignore */
     }
     const b4Text = b4Pack.text;
     meta.b4Status = b4Pack.status;
@@ -1658,7 +1698,41 @@ export async function loginAccountZeroBrowser(account, opts = {}) {
               u = nestedConsent;
               continue;
             }
-            const body = await r.text();
+            // Consent SPA: id_token appears ~3–4KB into ~9KB HTML. Stream-read
+            // and cancel once found to shave body download tail (small win).
+            let body = '';
+            const wantStream =
+              /consent|oauth/i.test(u) &&
+              r.body &&
+              typeof r.body.getReader === 'function' &&
+              process.env.OPENCODE_CONSENT_STREAM !== '0';
+            if (wantStream) {
+              try {
+                const reader = r.body.getReader();
+                const dec = new TextDecoder();
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  body += dec.decode(value, { stream: true });
+                  if (
+                    /id_token/.test(body) &&
+                    /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\./.test(body)
+                  ) {
+                    try {
+                      await reader.cancel();
+                    } catch {
+                      /* ignore */
+                    }
+                    break;
+                  }
+                  if (body.length > 120000) break;
+                }
+              } catch {
+                body = await r.text();
+              }
+            } else {
+              body = await r.text();
+            }
             try {
               const scratch = process.env.OPENCODE_SCRATCH;
               if (
