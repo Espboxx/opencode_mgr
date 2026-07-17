@@ -5,3 +5,23 @@ accounts.json
 research/*
 !research/chromeMint.js
 .worktrees/
+
+# Local / agent probe scripts (one-off hunts). Shipped tools live as tracked files under scripts/.
+# Untracked dumps often land as scripts/_*.mjs — keep them out of git status noise.
+scripts/_tmp_*/
+*.local.mjs
+*.local.json
+
+# Accidental account dumps at repo root (email-like filenames)
+*.@*.in
+*@*.in
+*@rogurgaonkvs.in
+
+# Electron / OS junk
+.DS_Store
+Thumbs.db
+*.log
+
+# google-signup runtime output (its own gitignore also covers data/)
+google-signup/data/*
+!google-signup/data/.gitkeep
