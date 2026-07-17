@@ -1,13 +1,22 @@
 /**
- * Signup skeleton config. No OpenCode OAuth endpoints.
+ * Signup protocol config. No OpenCode OAuth endpoints.
  */
 
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
 export const SIGNUP = {
-  // Public Google create-account entry (locale-dependent; override via env).
+  /**
+   * Public entry — Google 302s into lifecycle/steps/signup/name with TL+dsh.
+   */
   createAccountUrl:
     process.env.GOOGLE_SIGNUP_URL ||
-    'https://accounts.google.com/signup/v2/webcreateaccount?flowName=GlifWebSignIn&flowEntry=SignUp',
+    'https://accounts.google.com/signup/v2/webcreateaccount?flowName=GlifWebSignIn&flowEntry=SignUp&hl=en',
   accountsOrigin: 'https://accounts.google.com',
+  /** BOQ module base (from WIZ Im6cmf) */
+  lifecycleApiBase: '/lifecycle/_/AccountLifecyclePlatformSignupUi',
 };
 
 export function resolveProxy() {
@@ -28,7 +37,8 @@ export function resolveProxy() {
 }
 
 export function outDir() {
-  return process.env.GOOGLE_SIGNUP_OUT || new URL('../data/', import.meta.url).pathname;
+  if (process.env.GOOGLE_SIGNUP_OUT) return process.env.GOOGLE_SIGNUP_OUT;
+  return join(__dirname, '..', 'data');
 }
 
 export function isLive() {

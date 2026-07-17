@@ -64,9 +64,19 @@ npm run once
 | `GOOGLE_SIGNUP_PROXY` | 代理 URL，默认读 `OPENCODE_PROXY` / `127.0.0.1:7897` |
 | `GOOGLE_SIGNUP_OUT` | 结果目录，默认 `./data` |
 
+## 已验证（LIVE 2026-07-17）
+
+1. Redirect 链 → `/lifecycle/steps/signup/name` + `TL`/`dsh`
+2. WIZ `at`/`fSid`/`bl` 可提取
+3. `ds:1` bfkj view=`gaia-consolidated-signup` global=`watchbell`
+4. 父仓 `mintBotguardToken` 可 mint；token 多为 **`<…`** 前缀（非登录 `!` bang）
+5. Name 步 DOM：`#firstName` `#lastName` `#collectNameNext`
+
+详见 `docs/PROTOCOL.md`。
+
 ## 下一步（按优先级）
 
-1. LIVE：抓 signup HTML，对齐 wiz / batchexecute / BotGuard pack 位置  
-2. 接 signup mint（fork 父仓 purecalc 或 chrome 对照）  
-3. 接一个接码 Provider 实现  
+1. 反编译 name 步 RPC（`AccountLifecyclePlatformSignupUi` boq）并 POST first/last + token  
+2. username / password / birthday 后续 hop  
+3. 接码 Provider 实现  
 4. `queue.js` 并发 + 代理轮换 + 落盘 `user----pass`
