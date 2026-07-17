@@ -69,14 +69,15 @@ npm run once
 1. Redirect 链 → `/lifecycle/steps/signup/name` + `TL`/`dsh`
 2. WIZ `at`/`fSid`/`bl` 可提取
 3. `ds:1` bfkj view=`gaia-consolidated-signup` global=`watchbell`
-4. 父仓 `mintBotguardToken` 可 mint；token 多为 **`<…`** 前缀（非登录 `!` bang）
-5. Name 步 DOM：`#firstName` `#lastName` `#collectNameNext`
+4. Mint 可产出 `<…` token（name 提交**不需要**该 token）
+5. Chrome 抓包：`E815hb` 提交 first/last → 下一页 `birthdaygender`
+6. 协议 LIVE：`submit_account_form` 成功并拉到 birthday 页
 
 详见 `docs/PROTOCOL.md`。
 
 ## 下一步（按优先级）
 
-1. 反编译 name 步 RPC（`AccountLifecyclePlatformSignupUi` boq）并 POST first/last + token  
-2. username / password / birthday 后续 hop  
+1. Chrome 抓 birthday/gender Next → 提交 RPC  
+2. username / password 后续 hop  
 3. 接码 Provider 实现  
 4. `queue.js` 并发 + 代理轮换 + 落盘 `user----pass`

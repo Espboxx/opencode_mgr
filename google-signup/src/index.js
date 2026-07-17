@@ -20,3 +20,11 @@ export {
 export { runSignup, persistAccountLine } from './signupProtocol.js';
 export { runBatch } from './queue.js';
 export { hasParentHttp } from './http.js';
+export {
+  RPC,
+  lifecycleBatch,
+  lifecycleBatchUrl,
+  lifecycleBatchBody,
+  parseLifecycleWrb,
+  buildSubmitNameParams,
+} from './lifecycleRpc.js';

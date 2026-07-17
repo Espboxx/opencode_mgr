@@ -46,12 +46,42 @@ Treat as valid **signup attestation** until Google wire format is fully mapped.
 - `#firstName`, `#lastName`
 - Next control: `#collectNameNext` (`jsname=Njthtb`)
 
+## Name submit (Chrome capture 2026-07-17) — DONE
+
+Click Next on name step →
+
+```
+POST /lifecycle/_/AccountLifecyclePlatformSignupUi/data/batchexecute
+  ?rpcids=E815hb
+  &source-path=/lifecycle/steps/signup/name
+  &f.sid=…&bl=…&hl=en&TL=…&dsh=…&_reqid=…&rt=c
+
+Body:
+  f.req=[[["E815hb","[\"Alex\",\"Rivera\",null,null,null,[],null,1]",null,"generic"]]]
+  &at=<SNlM0e>
+
+Headers:
+  content-type: application/x-www-form-urlencoded;charset=UTF-8
+  x-same-domain: 1
+  x-goog-ext-278367001-jspb: ["GlifWebSignIn"]
+  x-goog-ext-391502476-jspb: ["<dsh>"]
+
+Response wrb.fr:
+  [[[[ "steps/signup/birthdaygender" ]]]]
+```
+
+**No BotGuard token in name body.** Mint remains optional for this hop.
+
+Also seen:
+- `MjyMj` probe with opaque flags (optional)
+- `ink9M` empty params when entering birthdaygender (`generic` = `"1"`)
+
 ## Residual (next reverse)
 
-1. Map **name submit** RPC on `AccountLifecyclePlatformSignupUi` (obfuscated boq bundle; no plain `batchexecute` string in main chunk).
-2. Subsequent steps: username → password → birthday → phone / captcha.
-3. Wire real `PhoneProvider` for SMS branch.
-4. Confirm whether angle-token must be POSTed raw or transformed.
+1. Birthday/gender submit RPC (click Next on birthdaygender) — capture params
+2. Username / password steps
+3. Phone / captcha branches
+4. Wire real `PhoneProvider`
 
 ## Artifacts
 

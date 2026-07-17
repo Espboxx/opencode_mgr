@@ -36,6 +36,12 @@ import {
   extractSignupBgPack,
   detectNameStep,
 } from './extract.js';
+import {
+  RPC,
+  lifecycleBatch,
+  parseLifecycleWrb,
+  buildSubmitNameParams,
+} from './lifecycleRpc.js';
 
 /**
  * @typedef {object} SignupResult
@@ -240,6 +246,8 @@ export async function runSignup(opts = {}) {
       );
     }
 
+    // Mint is best-effort: Chrome name submit (E815hb) does NOT send BG token.
+    // Still mint for later steps / residual research.
     mark('mint_botguard', {
       view: bg.view,
       globalName: bg.globalName,
@@ -263,48 +271,107 @@ export async function runSignup(opts = {}) {
       head: mint.token?.slice?.(0, 32),
       note: mint.note,
       detail: mint.detail,
+      requiredForName: false,
     };
 
-    if (!mint.ok || !mint.token) {
+    // ── name submit (Chrome capture 2026-07-17) ───────────────
+    // POST rpcids=E815hb  params=["First","Last",null,null,null,[],null,1]
+    mark('submit_account_form', {
+      rpc: RPC.submitName,
+      firstName: account.firstName,
+      lastName: account.lastName,
+    });
+    const namePack = await lifecycleBatch(jar, {
+      wiz,
+      rpcid: RPC.submitName,
+      params: buildSubmitNameParams(account.firstName, account.lastName),
+      sourcePath: '/lifecycle/steps/signup/name',
+      dispatcher,
+      referer: pageUrl,
+    });
+    const nameParsed = parseLifecycleWrb(namePack.text, RPC.submitName);
+    meta.nameSubmit = {
+      status: namePack.status,
+      next: nameParsed.next || null,
+      bodyHead: namePack.text?.slice?.(0, 240),
+      empty: !!nameParsed.empty,
+    };
+
+    if (namePack.status !== 200 || !nameParsed.next) {
       mark('failed');
       return fail(
         stage,
         account,
         hops,
-        mint.note || 'signup BotGuard mint failed',
+        'E815hb name submit failed status=' +
+          namePack.status +
+          ' next=' +
+          (nameParsed.next || 'null') +
+          ' body=' +
+          (namePack.text || '').slice(0, 120).replace(/\n/g, ' '),
         meta
       );
     }
 
-    // ── name form submit (not fully reversed) ─────────────────
-    mark('submit_account_form', {
-      firstName: account.firstName,
-      lastName: account.lastName,
-      hasFields: nameStep.hasFirstName && nameStep.hasLastName,
-    });
-    meta.formPlan = {
-      step: 'name',
-      fields: {
-        firstName: account.firstName,
-        lastName: account.lastName,
-      },
-      next: 'username → password → birthday → phone',
-      residual:
-        'AccountLifecyclePlatformSignupUi name RPC (batchexecute-like) not yet mapped from obfuscated boq bundle; mint gate is proven',
-    };
+    // Advance session to next step URL (same TL/dsh)
+    const nextPath = nameParsed.next; // e.g. steps/signup/birthdaygender
+    const nextUrl =
+      'https://accounts.google.com/lifecycle/' +
+      nextPath +
+      '?' +
+      new URLSearchParams({
+        TL: wiz.TL || '',
+        dsh: wiz.dsh || '',
+        flowEntry: 'SignUp',
+        flowName: 'GlifWebSignIn',
+        hl: 'en',
+      }).toString();
+    mark('challenge_branch', { next: nextPath });
+    meta.nextStep = { path: nextPath, url: nextUrl.slice(0, 200) };
 
-    // Honest stop: mint gate done, form RPC residual
+    // Fetch birthday page to keep cookies / confirm advance
+    let bdayHtml = '';
+    let bdayUrl = nextUrl;
+    try {
+      const br = await jarFetch(jar, nextUrl, { dispatcher, retries: 2 });
+      let u = nextUrl;
+      let res = br;
+      for (let i = 0; i < 6; i++) {
+        if (res.status < 300 || res.status >= 400) break;
+        const loc = absUrl(u, res.headers.get('location'));
+        if (!loc) break;
+        u = loc;
+        res = await jarFetch(jar, u, { dispatcher, retries: 2 });
+      }
+      bdayHtml = await res.text();
+      bdayUrl = u;
+      meta.birthdayPage = {
+        status: res.status,
+        url: bdayUrl.slice(0, 200),
+        htmlLen: bdayHtml.length,
+        title: (bdayHtml.match(/<title[^>]*>([^<]+)/i) || [])[1] || null,
+      };
+    } catch (e) {
+      meta.birthdayPage = { err: String(e.message || e).slice(0, 160) };
+    }
+
+    // Residual: birthday/gender submit not yet captured as standalone action
     mark('failed');
     return fail(
       stage,
       account,
       hops,
-      'name-step RPC not implemented (mint ok shape=' +
-        mint.shape +
-        ' len=' +
-        mint.token.length +
-        ')',
-      meta
+      'name submit OK → ' +
+        nextPath +
+        '; birthday/gender RPC residual (chrome next)',
+      {
+        ...meta,
+        progress: {
+          nameOk: true,
+          next: nextPath,
+          mintOptional: meta.mint,
+        },
+      }
     );
   } catch (e) {
     mark('failed');
