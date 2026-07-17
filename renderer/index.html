@@ -12,7 +12,7 @@
       <h1>OpenCode Go 账号管理</h1>
       <p class="mode-line">
         <span id="login-mode-badge" class="mode-badge" title="协议登录模式">purecalc</span>
-        <span id="login-mode-desc" class="mode-desc">purecalc s150/c550 ST0_MS（无 Chromium）</span>
+        <span id="login-mode-desc" class="mode-desc">purecalc s100/c300 ST0_MS（无 Chromium）</span>
       </p>
       <p id="status-bar" class="status-bar" hidden></p>
     </div>
@@ -41,6 +41,21 @@
     </table>
   </div>
   <section id="key-panel"></section>
+
+  <!-- Electron 不弹 window.prompt：自绘对话框 -->
+  <div id="modal-root" class="modal-root" hidden>
+    <div class="modal-backdrop" data-modal-dismiss></div>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h2 id="modal-title" class="modal-title"></h2>
+      <p id="modal-msg" class="modal-msg" hidden></p>
+      <div id="modal-fields" class="modal-fields"></div>
+      <div class="modal-actions">
+        <button type="button" id="modal-cancel" class="ghost">取消</button>
+        <button type="button" id="modal-ok" class="primary">确定</button>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js"></script>
 </body>
 </html>

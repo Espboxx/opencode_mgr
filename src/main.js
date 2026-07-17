@@ -5,7 +5,7 @@ import { loadSessions, saveSessions, isExpired, toPublicRecord, newRecordId } fr
 import { loginAccount } from './puppeteerLogin.js';
 import { fetchDashboardHttp, getWorkspaceIdHttp } from './opencodeClient.js';
 import { mapPool } from './processUtil.js';
-import { parseAccounts } from './accountParser.js';
+import { parseAccounts, parseAccountLines } from './accountParser.js';
 import { readFileSync, existsSync } from 'node:fs';
 
 // Electron GUI: purecalc only (jsdom + in-VM chrome-band seal). No Chromium mint.
@@ -473,23 +473,23 @@ async function addAccount(account) {
   }
 }
 
-async function importFromTxt() {
-  if (!existsSync(ACCOUNTS_TXT)) {
-    throw new Error('未找到 测试账号.txt');
-  }
-  const list = parseAccounts(readFileSync(ACCOUNTS_TXT, 'utf8'));
-  if (!list.length) throw new Error('测试账号.txt 无有效账号');
+/**
+ * 批量协议登录账号列表（并发 LOGIN_CONCURRENCY）。
+ * @param {Array<{email:string,password:string}>} list
+ * @param {{label?: string}} [opts]
+ */
+async function importAccountList(list, opts = {}) {
+  if (!list?.length) throw new Error('无有效账号');
   const mode = resolveLoginMode();
+  const label = opts.label || '批量协议登录';
   isLoggingIn = true;
-  pushStatus(
-    `批量协议登录 · ${loginModeLabel(mode)} · ${list.length} 个账号`
-  );
+  pushStatus(`${label} · ${loginModeLabel(mode)} · ${list.length} 个账号`);
   try {
     let done = 0;
     await mapPool(list, LOGIN_CONCURRENCY, async (acc) => {
       try {
         pushStatus(
-          `批量协议登录 · ${loginModeLabel(mode)} · ${++done}/${list.length} · ${acc.email}`
+          `${label} · ${loginModeLabel(mode)} · ${++done}/${list.length} · ${acc.email}`
         );
         await addAccount(acc);
       } catch (e) {
@@ -501,6 +501,31 @@ async function importFromTxt() {
     pushStatus('');
   }
   return publicList();
+}
+
+async function importFromTxt() {
+  if (!existsSync(ACCOUNTS_TXT)) {
+    throw new Error('未找到 测试账号.txt');
+  }
+  const list = parseAccounts(readFileSync(ACCOUNTS_TXT, 'utf8'));
+  if (!list.length) throw new Error('测试账号.txt 无有效账号');
+  return importAccountList(list, { label: '批量协议登录' });
+}
+
+/**
+ * 粘贴 user----pass 多行文本批量添加。
+ * @param {string} text
+ */
+async function importFromPaste(text) {
+  // 先试行格式，再回退到通用 parseAccounts（兼容块格式粘贴）
+  let list = parseAccountLines(text);
+  if (!list.length) list = parseAccounts(text);
+  if (!list.length) {
+    throw new Error(
+      '未解析到账号。格式：一行一个 email----password（4 个短横线）'
+    );
+  }
+  return importAccountList(list, { label: '粘贴批量登录' });
 }
 
 ipcMain.handle('get-accounts', () => publicList());
@@ -522,10 +547,16 @@ ipcMain.handle('refresh-one', async (_e, idOrEmail) => {
 ipcMain.handle('add-account', async (_e, account) => {
   try {
     await addAccount(account);
-  } catch {
-    /* 已在 addAccount 内处理 UI/日志；错误回传给 renderer */
+  } catch (e) {
+    // Surface error to renderer so the modal/alert path can show it.
+    // (Previously swallowed → UI looked like "no response".)
+    throw e;
   }
   return publicList();
+});
+/** 粘贴多行 user----pass 批量协议登录 */
+ipcMain.handle('add-accounts-bulk', async (_e, text) => {
+  return importFromPaste(String(text || ''));
 });
 ipcMain.handle('import-accounts-txt', async () => {
   return importFromTxt();

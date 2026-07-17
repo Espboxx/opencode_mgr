@@ -185,41 +185,182 @@ function upsert(rec) {
   render();
 }
 
+/** Electron sandbox: window.prompt/confirm often no-op. Custom modal instead. */
+function showModal({ title, message, fields, okText, cancelText }) {
+  return new Promise((resolve) => {
+    const root = document.getElementById('modal-root');
+    const titleEl = document.getElementById('modal-title');
+    const msgEl = document.getElementById('modal-msg');
+    const fieldsEl = document.getElementById('modal-fields');
+    const okBtn = document.getElementById('modal-ok');
+    const cancelBtn = document.getElementById('modal-cancel');
+    if (!root || !titleEl || !fieldsEl || !okBtn || !cancelBtn) {
+      resolve(null);
+      return;
+    }
+    titleEl.textContent = title || '';
+    if (message) {
+      msgEl.hidden = false;
+      msgEl.textContent = message;
+    } else {
+      msgEl.hidden = true;
+      msgEl.textContent = '';
+    }
+    fieldsEl.innerHTML = '';
+    const inputs = [];
+    for (const f of fields || []) {
+      const lab = document.createElement('label');
+      lab.textContent = f.label || '';
+      let inp;
+      if (f.type === 'textarea') {
+        inp = document.createElement('textarea');
+        inp.rows = f.rows || 8;
+        inp.spellcheck = false;
+        if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.value != null) inp.value = String(f.value);
+      } else {
+        inp = document.createElement('input');
+        inp.type = f.type || 'text';
+        if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.value != null) inp.value = String(f.value);
+        if (f.autocomplete) inp.autocomplete = f.autocomplete;
+      }
+      inp.name = f.name || '';
+      if (f.className) inp.className = f.className;
+      lab.appendChild(inp);
+      fieldsEl.appendChild(lab);
+      inputs.push({ name: f.name, el: inp, kind: f.type || 'text' });
+    }
+    okBtn.textContent = okText || '确定';
+    cancelBtn.textContent = cancelText || '取消';
+    root.hidden = false;
+
+    const cleanup = () => {
+      root.hidden = true;
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      root.querySelector('[data-modal-dismiss]')?.removeEventListener(
+        'click',
+        onCancel
+      );
+      document.removeEventListener('keydown', onKey);
+    };
+    const onCancel = () => {
+      cleanup();
+      resolve(null);
+    };
+    const onOk = () => {
+      const out = {};
+      for (const { name, el } of inputs) out[name] = el.value;
+      cleanup();
+      resolve(out);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onCancel();
+      // Enter submits single-line inputs only; textarea keeps newlines
+      if (
+        e.key === 'Enter' &&
+        !e.shiftKey &&
+        e.target?.tagName === 'INPUT'
+      ) {
+        e.preventDefault();
+        onOk();
+      }
+    };
+    okBtn.onclick = onOk;
+    cancelBtn.onclick = onCancel;
+    root.querySelector('[data-modal-dismiss]')?.addEventListener('click', onCancel);
+    document.addEventListener('keydown', onKey);
+    // focus first field
+    queueMicrotask(() => inputs[0]?.el?.focus?.());
+  });
+}
+
+function showAlert(message) {
+  return showModal({
+    title: '提示',
+    message: String(message || ''),
+    fields: [],
+    okText: '知道了',
+    cancelText: '关闭',
+  });
+}
+
+function showConfirm(message) {
+  return showModal({
+    title: '确认',
+    message: String(message || ''),
+    fields: [],
+    okText: '确定',
+    cancelText: '取消',
+  }).then((v) => v !== null);
+}
+
 document.getElementById('btn-add-protocol').onclick = async () => {
   const mode = (loginConfig && loginConfig.mode) || 'purecalc';
-  const email = window.prompt('Google 邮箱（协议自动登录）');
-  if (!email) return;
-  const password = window.prompt('密码');
-  if (!password) return;
-  setBusy(true, `协议登录 · ${mode} · ${email.trim()}`);
+  const form = await showModal({
+    title: '协议添加账号',
+    message:
+      `模式：${mode}\n一行一个：email----password\n可粘贴多行同时登录（4 个短横线分隔）`,
+    fields: [
+      {
+        name: 'bulk',
+        label: '账号列表',
+        type: 'textarea',
+        rows: 10,
+        className: 'bulk-accounts',
+        placeholder:
+          'user1@gmail.com----pass1\nuser2@gmail.com----pass2\nuser3@gmail.com----pass3',
+      },
+    ],
+    okText: '开始登录',
+  });
+  if (!form) return;
+  const text = (form.bulk || '').trim();
+  if (!text) {
+    await showAlert('请粘贴账号，格式：email----password（一行一个）');
+    return;
+  }
+  // 单行也走 bulk（主进程解析）；无 ---- 时按「整行邮箱 + 空密码」会失败并提示
+  const lineCount = text.split(/\r?\n/).filter((l) => l.trim()).length;
+  setBusy(
+    true,
+    lineCount > 1
+      ? `粘贴批量登录 · ${mode} · ${lineCount} 行…`
+      : `协议登录 · ${mode}`
+  );
   try {
-    records =
-      (await window.api.addAccount({
-        email: email.trim(),
-        password,
-      })) || records;
+    if (typeof window.api.addAccountsBulk === 'function') {
+      records = (await window.api.addAccountsBulk(text)) || records;
+    } else {
+      // 旧 preload 兜底：仅支持单行 user----pass
+      const m = text.match(/^(.+?)----+(.*)$/m);
+      if (!m) throw new Error('格式：email----password');
+      records =
+        (await window.api.addAccount({
+          email: m[1].trim(),
+          password: m[2].trim(),
+        })) || records;
+    }
     render();
   } catch (e) {
-    window.alert(e.message || String(e));
+    await showAlert(e.message || String(e));
   } finally {
     setBusy(false);
   }
 };
 document.getElementById('btn-import-txt').onclick = async () => {
   const mode = (loginConfig && loginConfig.label) || 'purecalc（jsdom 纯算 + undici）';
-  if (
-    !window.confirm(
-      `从 测试账号.txt 批量协议登录？\n\n模式：${mode}\n需本机代理可访问 Google（默认 127.0.0.1:7897）`
-    )
-  ) {
-    return;
-  }
+  const ok = await showConfirm(
+    `从 测试账号.txt 批量协议登录？\n\n模式：${mode}\n需本机代理可访问 Google（默认 127.0.0.1:7897）`
+  );
+  if (!ok) return;
   setBusy(true, '批量协议登录…');
   try {
     records = (await window.api.importAccountsTxt()) || records;
     render();
   } catch (e) {
-    window.alert(e.message || String(e));
+    await showAlert(e.message || String(e));
   } finally {
     setBusy(false);
   }
@@ -247,7 +388,7 @@ tbody.addEventListener('click', async (e) => {
       records = (await window.api.loginOne(key)) || records;
       render();
     } catch (err) {
-      window.alert(err.message || String(err));
+      await showAlert(err.message || String(err));
     } finally {
       setBusy(false);
     }
@@ -264,8 +405,21 @@ tbody.addEventListener('click', async (e) => {
   else if (act === 'note') {
     const cur = (r && r.note) || '';
     const label = (r && r.email) || key;
-    const v = window.prompt(`编辑备注 — ${label}`, cur);
-    if (v !== null) {
+    const form = await showModal({
+      title: `编辑备注 — ${label}`,
+      fields: [
+        {
+          name: 'note',
+          label: '备注',
+          type: 'text',
+          value: cur,
+          placeholder: '可选备注',
+        },
+      ],
+      okText: '保存',
+    });
+    if (form !== null) {
+      const v = form.note || '';
       window.api.setNote(key, v);
       if (r) {
         r.note = v || undefined;
@@ -274,7 +428,8 @@ tbody.addEventListener('click', async (e) => {
     }
   } else if (act === 'delete') {
     const label = (r && r.email) || key;
-    if (!window.confirm(`确定删除账号？\n${label}`)) return;
+    const ok = await showConfirm(`确定删除账号？\n${label}`);
+    if (!ok) return;
     records = await window.api.deleteOne(key);
     render();
     if (keyPanel.dataset.key === key) {

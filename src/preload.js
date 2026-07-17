@@ -9,6 +9,11 @@ contextBridge.exposeInMainWorld('api', {
   refreshOne: (email) => ipcRenderer.invoke('refresh-one', email),
   /** @param {{email:string,password:string}} account 协议自动登录（pure/zero） */
   addAccount: (account) => ipcRenderer.invoke('add-account', account),
+  /**
+   * 粘贴多行 `email----password` 批量协议登录。
+   * @param {string} text
+   */
+  addAccountsBulk: (text) => ipcRenderer.invoke('add-accounts-bulk', text),
   /** 从 测试账号.txt 批量协议登录（默认 pure：Chrome mint + undici） */
   importAccountsTxt: () => ipcRenderer.invoke('import-accounts-txt'),
   loginProtocol: (email) => ipcRenderer.invoke('login-protocol', email),
