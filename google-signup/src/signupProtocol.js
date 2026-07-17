@@ -38,9 +38,13 @@ import {
 } from './extract.js';
 import {
   RPC,
+  GENDER,
   lifecycleBatch,
   parseLifecycleWrb,
   buildSubmitNameParams,
+  buildSubmitBirthdayParams,
+  buildSubmitUsernameParams,
+  lifecycleStepUrl,
 } from './lifecycleRpc.js';
 
 /**
@@ -313,40 +317,20 @@ export async function runSignup(opts = {}) {
       );
     }
 
-    // Advance session to next step URL (same TL/dsh)
-    const nextPath = nameParsed.next; // e.g. steps/signup/birthdaygender
-    const nextUrl =
-      'https://accounts.google.com/lifecycle/' +
-      nextPath +
-      '?' +
-      new URLSearchParams({
-        TL: wiz.TL || '',
-        dsh: wiz.dsh || '',
-        flowEntry: 'SignUp',
-        flowName: 'GlifWebSignIn',
-        hl: 'en',
-      }).toString();
-    mark('challenge_branch', { next: nextPath });
-    meta.nextStep = { path: nextPath, url: nextUrl.slice(0, 200) };
+    // Advance to birthdaygender page
+    const bdayPath = nameParsed.next; // steps/signup/birthdaygender
+    const bdayUrl = lifecycleStepUrl(bdayPath, {
+      TL: wiz.TL,
+      dsh: wiz.dsh,
+    });
+    mark('challenge_branch', { next: bdayPath });
+    meta.nextStep = { path: bdayPath, url: bdayUrl.slice(0, 200) };
 
-    // Fetch birthday page to keep cookies / confirm advance
-    let bdayHtml = '';
-    let bdayUrl = nextUrl;
     try {
-      const br = await jarFetch(jar, nextUrl, { dispatcher, retries: 2 });
-      let u = nextUrl;
-      let res = br;
-      for (let i = 0; i < 6; i++) {
-        if (res.status < 300 || res.status >= 400) break;
-        const loc = absUrl(u, res.headers.get('location'));
-        if (!loc) break;
-        u = loc;
-        res = await jarFetch(jar, u, { dispatcher, retries: 2 });
-      }
-      bdayHtml = await res.text();
-      bdayUrl = u;
+      const br = await jarFetch(jar, bdayUrl, { dispatcher, retries: 2 });
+      const bdayHtml = await br.text();
       meta.birthdayPage = {
-        status: res.status,
+        status: br.status,
         url: bdayUrl.slice(0, 200),
         htmlLen: bdayHtml.length,
         title: (bdayHtml.match(/<title[^>]*>([^<]+)/i) || [])[1] || null,
@@ -355,21 +339,172 @@ export async function runSignup(opts = {}) {
       meta.birthdayPage = { err: String(e.message || e).slice(0, 160) };
     }
 
-    // Residual: birthday/gender submit not yet captured as standalone action
+    // ── birthday + gender submit (Chrome 2026-07-17 eOY7Bb) ──
+    // Requires BG angle-token; reCAPTCHA enterprise token also present in chrome
+    // (optional slot — try without first; residual if Google rejects).
+    if (!mint.ok || !mint.token) {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'birthday submit needs BG mint token (chrome embeds <… token)',
+        meta
+      );
+    }
+
+    const bd = account.birthday || { year: 1998, month: 6, day: 15 };
+    const genderCode =
+      account.gender === 'female'
+        ? GENDER.female
+        : account.gender === 'ratherNotSay' || account.gender === 'prefer_not'
+          ? GENDER.ratherNotSay
+          : GENDER.male;
+
+    mark('submit_birthday', {
+      rpc: RPC.submitBirthdayGender,
+      year: bd.year,
+      month: bd.month,
+      day: bd.day,
+      gender: genderCode,
+    });
+
+    const bdayPack = await lifecycleBatch(jar, {
+      wiz,
+      rpcid: RPC.submitBirthdayGender,
+      params: buildSubmitBirthdayParams({
+        year: bd.year,
+        month: bd.month,
+        day: bd.day,
+        gender: genderCode,
+        bgToken: mint.token,
+        recaptchaToken: process.env.GOOGLE_SIGNUP_RECAPTCHA || null,
+        continueUrl: 'https://accounts.google.com/ManageAccount?nc=1',
+      }),
+      sourcePath: '/lifecycle/steps/signup/birthdaygender',
+      dispatcher,
+      referer: bdayUrl,
+    });
+    const bdayParsed = parseLifecycleWrb(
+      bdayPack.text,
+      RPC.submitBirthdayGender
+    );
+    meta.birthdaySubmit = {
+      status: bdayPack.status,
+      next: bdayParsed.next || null,
+      bodyHead: bdayPack.text?.slice?.(0, 280),
+      empty: !!bdayParsed.empty,
+      hadRecaptcha: !!process.env.GOOGLE_SIGNUP_RECAPTCHA,
+    };
+
+    if (bdayPack.status !== 200 || !bdayParsed.next) {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'eOY7Bb birthday submit failed status=' +
+          bdayPack.status +
+          ' next=' +
+          (bdayParsed.next || 'null') +
+          ' (likely needs reCAPTCHA enterprise token) body=' +
+          (bdayPack.text || '').slice(0, 140).replace(/\n/g, ' '),
+        {
+          ...meta,
+          progress: { nameOk: true, birthdayOk: false },
+        }
+      );
+    }
+
+    const userPath = bdayParsed.next; // steps/signup/username
+    const userUrl = lifecycleStepUrl(userPath, {
+      TL: wiz.TL,
+      dsh: wiz.dsh,
+    });
+    meta.usernameStep = { path: userPath, url: userUrl.slice(0, 200) };
+
+    try {
+      const ur = await jarFetch(jar, userUrl, { dispatcher, retries: 2 });
+      const uhtml = await ur.text();
+      meta.usernamePage = {
+        status: ur.status,
+        htmlLen: uhtml.length,
+        title: (uhtml.match(/<title[^>]*>([^<]+)/i) || [])[1] || null,
+        hasUsername: /id=["']username["']|Username/i.test(uhtml),
+      };
+    } catch (e) {
+      meta.usernamePage = { err: String(e.message || e).slice(0, 120) };
+    }
+
+    // ── username submit NHJMOd ────────────────────────────────
+    const uname = (account.username || '').replace(/@gmail\.com$/i, '');
+    mark('submit_username', { rpc: RPC.submitUsername, username: uname });
+    const userPack = await lifecycleBatch(jar, {
+      wiz,
+      rpcid: RPC.submitUsername,
+      params: buildSubmitUsernameParams(uname),
+      sourcePath: '/lifecycle/steps/signup/username',
+      dispatcher,
+      referer: userUrl,
+    });
+    const userParsed = parseLifecycleWrb(userPack.text, RPC.submitUsername);
+    meta.usernameSubmit = {
+      status: userPack.status,
+      next: userParsed.next || null,
+      bodyHead: userPack.text?.slice?.(0, 240),
+    };
+
+    if (userPack.status !== 200 || !userParsed.next) {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'NHJMOd username failed status=' +
+          userPack.status +
+          ' next=' +
+          (userParsed.next || 'null') +
+          ' body=' +
+          (userPack.text || '').slice(0, 140).replace(/\n/g, ' '),
+        {
+          ...meta,
+          progress: { nameOk: true, birthdayOk: true, usernameOk: false },
+        }
+      );
+    }
+
+    const passPath = userParsed.next; // steps/signup/password
+    const passUrl = lifecycleStepUrl(passPath, {
+      TL: wiz.TL,
+      dsh: wiz.dsh,
+    });
+    meta.passwordStep = { path: passPath, url: passUrl.slice(0, 200) };
+    try {
+      const pr = await jarFetch(jar, passUrl, { dispatcher, retries: 2 });
+      const phtml = await pr.text();
+      meta.passwordPage = {
+        status: pr.status,
+        htmlLen: phtml.length,
+        title: (phtml.match(/<title[^>]*>([^<]+)/i) || [])[1] || null,
+        hasPassword: /password|Passwd/i.test(phtml),
+      };
+    } catch (e) {
+      meta.passwordPage = { err: String(e.message || e).slice(0, 120) };
+    }
+
     mark('failed');
     return fail(
       stage,
       account,
       hops,
-      'name submit OK → ' +
-        nextPath +
-        '; birthday/gender RPC residual (chrome next)',
+      'username OK → ' + passPath + '; password RPC residual (chrome next)',
       {
         ...meta,
         progress: {
           nameOk: true,
-          next: nextPath,
-          mintOptional: meta.mint,
+          birthdayOk: true,
+          usernameOk: true,
+          next: passPath,
         },
       }
     );

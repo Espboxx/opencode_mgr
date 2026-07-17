@@ -70,14 +70,14 @@ npm run once
 2. WIZ `at`/`fSid`/`bl` 可提取
 3. `ds:1` bfkj view=`gaia-consolidated-signup` global=`watchbell`
 4. Mint 可产出 `<…` token（name 提交**不需要**该 token）
-5. Chrome 抓包：`E815hb` 提交 first/last → 下一页 `birthdaygender`
-6. 协议 LIVE：`submit_account_form` 成功并拉到 birthday 页
+5. `E815hb` name → birthdaygender  
+6. `eOY7Bb` birthday+gender+BG token → username（reCAPTCHA 槽位可空试过）  
+7. `NHJMOd` username → password 页  
 
 详见 `docs/PROTOCOL.md`。
 
 ## 下一步（按优先级）
 
-1. Chrome 抓 birthday/gender Next → 提交 RPC  
-2. username / password 后续 hop  
-3. 接码 Provider 实现  
-4. `queue.js` 并发 + 代理轮换 + 落盘 `user----pass`
+1. Chrome 抓 password Next → 提交 RPC  
+2. 手机验证 / 接码  
+3. `queue.js` 并发 + 落盘 `user----pass`

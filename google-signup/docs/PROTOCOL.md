@@ -76,12 +76,45 @@ Also seen:
 - `MjyMj` probe with opaque flags (optional)
 - `ink9M` empty params when entering birthdaygender (`generic` = `"1"`)
 
+## Birthday/gender submit (Chrome 2026-07-17) — DONE
+
+```
+POST .../batchexecute?rpcids=eOY7Bb&source-path=/lifecycle/steps/signup/birthdaygender&...
+
+inner:
+[
+  [1998, 6, 15],          // year, month, day
+  1,                      // gender (1=male)
+  null, null, null, null,
+  [null, null, "https://accounts.google.com/ManageAccount?nc=1"],
+  [
+    "<…bgToken…>",         // signup mint angle token REQUIRED
+    null, null, null, null,
+    ["0cAFcWeA…", 1]      // reCAPTCHA enterprise — chrome sends it;
+                          // LIVE pure protocol succeeded with null slot once
+  ]
+]
+
+Response next: steps/signup/username
+```
+
+Also: recaptcha enterprise sitekey `6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is` (invisible).
+
+## Username submit (Chrome) — DONE
+
+```
+rpcids=NHJMOd
+inner: ["alexrivera48291", 1, 0, null, [null,null,null,null,0,211026], 0, 40]
+→ steps/signup/password
+```
+
+Enter password step: `dOJftd` with mostly nulls (page load).
+
 ## Residual (next reverse)
 
-1. Birthday/gender submit RPC (click Next on birthdaygender) — capture params
-2. Username / password steps
-3. Phone / captcha branches
-4. Wire real `PhoneProvider`
+1. Password submit RPC (set password + confirm)
+2. Phone / captcha branches after password
+3. Wire real `PhoneProvider` / recaptcha when Google hard-requires
 
 ## Artifacts
 

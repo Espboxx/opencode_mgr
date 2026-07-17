@@ -13,6 +13,23 @@ export const RPC = {
   submitName: 'E815hb',
   /** Enter birthdaygender step (empty params) */
   enterBirthdayGender: 'ink9M',
+  /** Submit birthday+gender (+ BG + optional recaptcha) → username */
+  submitBirthdayGender: 'eOY7Bb',
+  /** Enter username step */
+  enterUsername: 'xdYwpe',
+  /** Submit gmail local-part → password */
+  submitUsername: 'NHJMOd',
+  /** Enter password step */
+  enterPassword: 'dOJftd',
+};
+
+/** Gender codes observed in chrome eOY7Bb (Male=1). */
+export const GENDER = {
+  female: 2,
+  male: 1,
+  ratherNotSay: 3,
+  custom: 4,
+  preferNot: 3,
 };
 
 /**
@@ -178,4 +195,81 @@ function findStepPath(node) {
  */
 export function buildSubmitNameParams(firstName, lastName) {
   return [firstName || '', lastName || '', null, null, null, [], null, 1];
+}
+
+/**
+ * Chrome-captured birthday/gender submit (eOY7Bb).
+ * Body includes BotGuard angle-token and reCAPTCHA enterprise token.
+ *
+ * Shape:
+ * [
+ *   [year, month, day],
+ *   genderCode,           // 1=male (captured)
+ *   null, null, null, null,
+ *   [null, null, continueUrl],
+ *   [bgToken, null, null, null, null, [recaptchaToken, 1]]
+ * ]
+ *
+ * @param {object} o
+ * @param {number} o.year
+ * @param {number} o.month  1-12
+ * @param {number} o.day
+ * @param {number} [o.gender]  default GENDER.male
+ * @param {string} [o.continueUrl]
+ * @param {string} o.bgToken  signup mint token starting with '<'
+ * @param {string|null} [o.recaptchaToken]  enterprise token; null may fail LIVE
+ */
+export function buildSubmitBirthdayParams(o) {
+  const continueUrl =
+    o.continueUrl || 'https://accounts.google.com/ManageAccount?nc=1';
+  const gender = o.gender ?? GENDER.male;
+  const bg = o.bgToken || '';
+  const captchaSlot =
+    o.recaptchaToken != null && o.recaptchaToken !== ''
+      ? [o.recaptchaToken, 1]
+      : null;
+  return [
+    [Number(o.year), Number(o.month), Number(o.day)],
+    gender,
+    null,
+    null,
+    null,
+    null,
+    [null, null, continueUrl],
+    [bg, null, null, null, null, captchaSlot],
+  ];
+}
+
+/**
+ * @param {string} path  e.g. steps/signup/username
+ * @param {{ TL?: string, dsh?: string, hl?: string, continueUrl?: string }} q
+ */
+export function lifecycleStepUrl(path, q = {}) {
+  const clean = String(path || '').replace(/^\//, '');
+  const qs = new URLSearchParams({
+    flowEntry: 'SignUp',
+    flowName: 'GlifWebSignIn',
+    hl: q.hl || 'en',
+  });
+  if (q.TL) qs.set('TL', q.TL);
+  if (q.dsh) qs.set('dsh', q.dsh);
+  if (q.continueUrl) qs.set('continue', q.continueUrl);
+  return (
+    'https://accounts.google.com/lifecycle/' + clean + '?' + qs.toString()
+  );
+}
+
+/**
+ * Chrome NHJMOd username submit.
+ * ["localpart", 1, 0, null, [null,null,null,null,0,211026], 0, 40]
+ * Last numbers look like device/feature flags — keep chrome defaults.
+ *
+ * @param {string} username  gmail local-part only (no @gmail.com)
+ */
+export function buildSubmitUsernameParams(username) {
+  const local = String(username || '')
+    .replace(/@gmail\.com$/i, '')
+    .trim()
+    .toLowerCase();
+  return [local, 1, 0, null, [null, null, null, null, 0, 211026], 0, 40];
 }

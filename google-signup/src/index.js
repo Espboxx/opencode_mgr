@@ -22,9 +22,13 @@ export { runBatch } from './queue.js';
 export { hasParentHttp } from './http.js';
 export {
   RPC,
+  GENDER,
   lifecycleBatch,
   lifecycleBatchUrl,
   lifecycleBatchBody,
   parseLifecycleWrb,
   buildSubmitNameParams,
+  buildSubmitBirthdayParams,
+  buildSubmitUsernameParams,
+  lifecycleStepUrl,
 } from './lifecycleRpc.js';
