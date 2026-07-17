@@ -73,11 +73,12 @@ npm run once
 5. `E815hb` name → birthdaygender  
 6. `eOY7Bb` birthday+gender+BG token → username（reCAPTCHA 槽位可空试过）  
 7. `NHJMOd` username → password 页  
+8. `ZNd7Td` password（BG + 可选 reCAPTCHA）— 陈旧会话会 `error/1`  
 
-详见 `docs/PROTOCOL.md`。
+**手机/验证码：** 没有免费硬绕过；见 `docs/CHALLENGE_BYPASS.md`（风险降级 + 可选接码/打码）。
 
 ## 下一步（按优先级）
 
-1. Chrome 抓 password Next → 提交 RPC  
-2. 手机验证 / 接码  
+1. 新鲜会话 LIVE 跑通 password 后的 next  
+2. PhoneProvider 实现（手机硬门时）  
 3. `queue.js` 并发 + 落盘 `user----pass`

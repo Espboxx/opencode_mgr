@@ -30,5 +30,7 @@ export {
   buildSubmitNameParams,
   buildSubmitBirthdayParams,
   buildSubmitUsernameParams,
+  buildSubmitPasswordParams,
   lifecycleStepUrl,
+  classifySignupNext,
 } from './lifecycleRpc.js';

@@ -44,7 +44,9 @@ import {
   buildSubmitNameParams,
   buildSubmitBirthdayParams,
   buildSubmitUsernameParams,
+  buildSubmitPasswordParams,
   lifecycleStepUrl,
+  classifySignupNext,
 } from './lifecycleRpc.js';
 
 /**
@@ -492,19 +494,227 @@ export async function runSignup(opts = {}) {
       meta.passwordPage = { err: String(e.message || e).slice(0, 120) };
     }
 
+    // Optional: re-mint for password step (chrome used a fresh angle token)
+    let passBg = mint.token;
+    try {
+      const mint2 = await mintSignupBotguard({
+        html,
+        pageUrl,
+        program: bg.program,
+        interpreter: bg.interpreter,
+        globalName: bg.globalName,
+        view: bg.view,
+        jar,
+        cookie: jar.header?.(passUrl) || jar.header?.(pageUrl) || '',
+        email: account.email,
+      });
+      if (mint2.ok && mint2.token) {
+        passBg = mint2.token;
+        meta.mintPassword = {
+          ok: true,
+          len: mint2.token.length,
+          shape: mint2.shape,
+        };
+      }
+    } catch (e) {
+      meta.mintPassword = { err: String(e.message || e).slice(0, 120) };
+    }
+
+    mark('submit_password', { rpc: RPC.submitPassword });
+    const passPack = await lifecycleBatch(jar, {
+      wiz,
+      rpcid: RPC.submitPassword,
+      params: buildSubmitPasswordParams({
+        password: account.password,
+        bgToken: passBg,
+        recaptchaToken: process.env.GOOGLE_SIGNUP_RECAPTCHA || null,
+      }),
+      sourcePath: '/lifecycle/steps/signup/password',
+      dispatcher,
+      referer: passUrl,
+    });
+    const passParsed = parseLifecycleWrb(passPack.text, RPC.submitPassword);
+    const passClass = classifySignupNext(passParsed.next);
+    meta.passwordSubmit = {
+      status: passPack.status,
+      next: passParsed.next || null,
+      kind: passClass.kind,
+      errorCodes: passParsed.errorCodes || null,
+      bodyHead: passPack.text?.slice?.(0, 280),
+      hadRecaptcha: !!process.env.GOOGLE_SIGNUP_RECAPTCHA,
+    };
+
+    // wrb null + [13] etc. = rejected (often captcha / risk / bad BG)
+    if (passParsed.errorCodes?.length && !passParsed.next) {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'ZNd7Td rejected errorCodes=' +
+          JSON.stringify(passParsed.errorCodes) +
+          ' (chrome embeds reCAPTCHA enterprise; set GOOGLE_SIGNUP_RECAPTCHA or lower risk)',
+        {
+          ...meta,
+          progress: {
+            nameOk: true,
+            birthdayOk: true,
+            usernameOk: true,
+            passwordOk: false,
+          },
+          challengeBypass: {
+            captcha: 'likely_required_on_password',
+            sitekey: '6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is',
+            env: 'GOOGLE_SIGNUP_RECAPTCHA',
+            phone: 'not_reached',
+            notes: [
+              'Birthday sometimes works without captcha; password more often needs enterprise token',
+              'No free skip — need solver token or browser-minted recaptcha',
+              'Fresh proxy + mint quality still reduces rate of [13]',
+            ],
+          },
+        }
+      );
+    }
+
+    if (passClass.kind === 'error') {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'password submit → ' +
+          passParsed.next +
+          ' (session risk / captcha / stale TL — chrome long sessions hit error/1)',
+        {
+          ...meta,
+          progress: {
+            nameOk: true,
+            birthdayOk: true,
+            usernameOk: true,
+            passwordOk: false,
+          },
+          challengeBypass: {
+            phone: 'not_reached',
+            captcha:
+              'password/birthday may embed reCAPTCHA enterprise; pure path often works without until risk rises',
+            notes: [
+              'Fresh TL session (do not reuse multi-hour chrome tab)',
+              'Quality proxy / residential IP reduces phone+captcha rate',
+              'Strong BG mint before birthday+password',
+              'Avoid repeating same username/password fingerprints',
+            ],
+          },
+        }
+      );
+    }
+
+    if (passClass.kind === 'phone') {
+      mark('phone_required', { path: passParsed.next });
+      meta.challenge = { kind: 'phone', path: passParsed.next };
+      // Attempt soft-skip: some flows offer skip — not present in chrome error path
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'phone verification required at ' +
+          passParsed.next +
+          ' — no protocol skip known; need PhoneProvider or lower-risk session',
+        {
+          ...meta,
+          progress: {
+            nameOk: true,
+            birthdayOk: true,
+            usernameOk: true,
+            passwordOk: true,
+          },
+          challengeBypass: {
+            phone: 'hard_gate',
+            strategy: [
+              'Residential / clean proxy per attempt',
+              'Do not thrash same ASN',
+              'PhoneProvider SMS (costly, not a free bypass)',
+              'There is no reliable free phone-skip API in lifecycle signup',
+            ],
+          },
+        }
+      );
+    }
+
+    if (passClass.kind === 'captcha') {
+      mark('captcha', { path: passParsed.next });
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'captcha challenge at ' + passParsed.next,
+        {
+          ...meta,
+          challengeBypass: {
+            captcha: 'hard_gate_without_token',
+            sitekey: '6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is',
+            note: 'Set GOOGLE_SIGNUP_RECAPTCHA if you have a solver token; no free bypass',
+          },
+        }
+      );
+    }
+
+    if (!passParsed.next) {
+      mark('failed');
+      return fail(
+        stage,
+        account,
+        hops,
+        'ZNd7Td password failed status=' +
+          passPack.status +
+          ' body=' +
+          (passPack.text || '').slice(0, 140).replace(/\n/g, ' '),
+        meta
+      );
+    }
+
+    // Unknown success-ish or further step
+    meta.afterPassword = passClass;
+    if (passClass.kind === 'successish') {
+      mark('success');
+      persistAccountLine({
+        email: `${(account.username || '').replace(/@gmail\.com$/i, '')}@gmail.com`,
+        password: account.password,
+      });
+      mark('done');
+      return {
+        ok: true,
+        stage,
+        account: {
+          ...account,
+          email: `${(account.username || '').replace(/@gmail\.com$/i, '')}@gmail.com`,
+        },
+        hops,
+        error: null,
+        meta,
+      };
+    }
+
     mark('failed');
     return fail(
       stage,
       account,
       hops,
-      'username OK → ' + passPath + '; password RPC residual (chrome next)',
+      'password OK → ' +
+        passParsed.next +
+        ' (kind=' +
+        passClass.kind +
+        '); continue reverse',
       {
         ...meta,
         progress: {
           nameOk: true,
           birthdayOk: true,
           usernameOk: true,
-          next: passPath,
+          passwordOk: true,
+          next: passParsed.next,
         },
       }
     );

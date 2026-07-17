@@ -110,11 +110,24 @@ inner: ["alexrivera48291", 1, 0, null, [null,null,null,null,0,211026], 0, 40]
 
 Enter password step: `dOJftd` with mostly nulls (page load).
 
-## Residual (next reverse)
+## Password submit (Chrome 2026-07-17) — captured
 
-1. Password submit RPC (set password + confirm)
-2. Phone / captcha branches after password
-3. Wire real `PhoneProvider` / recaptcha when Google hard-requires
+```
+rpcids=ZNd7Td
+source-path=/lifecycle/steps/signup/password
+inner: [ "password", [ "<bgToken>", null, null, null, null, [ "0cAFcWeA…recaptcha", 1 ] ] ]
+```
+
+Stale multi-hour session returned `steps/signup/error/1` (“could not create”).  
+Fresh pure protocol path should re-mint BG before this hop.
+
+## Residual
+
+1. LIVE password on **fresh** session → map next (phone / terms / success)
+2. PhoneProvider when `phone_required`
+3. Optional reCAPTCHA solver via `GOOGLE_SIGNUP_RECAPTCHA`
+
+See `CHALLENGE_BYPASS.md` for phone/captcha strategy (no free magic skip).
 
 ## Artifacts
 

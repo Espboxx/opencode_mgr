@@ -9,7 +9,9 @@ import {
   buildSubmitNameParams,
   buildSubmitBirthdayParams,
   buildSubmitUsernameParams,
+  buildSubmitPasswordParams,
   lifecycleStepUrl,
+  classifySignupNext,
 } from '../src/lifecycleRpc.js';
 
 test('buildSubmitNameParams chrome shape', () => {
@@ -73,6 +75,35 @@ test('RPC ids match chrome capture', () => {
   assert.equal(RPC.enterUsername, 'xdYwpe');
   assert.equal(RPC.submitUsername, 'NHJMOd');
   assert.equal(RPC.enterPassword, 'dOJftd');
+  assert.equal(RPC.submitPassword, 'ZNd7Td');
+});
+
+test('buildSubmitPasswordParams chrome shape', () => {
+  const p = buildSubmitPasswordParams({
+    password: 'Secret!1',
+    bgToken: '<' + 'B'.repeat(50),
+    recaptchaToken: '0cAF',
+  });
+  assert.equal(p[0], 'Secret!1');
+  assert.ok(String(p[1][0]).startsWith('<'));
+  assert.deepEqual(p[1][5], ['0cAF', 1]);
+});
+
+test('classifySignupNext maps phone/error/captcha', () => {
+  assert.equal(classifySignupNext('steps/signup/error/1').kind, 'error');
+  assert.equal(classifySignupNext('steps/signup/phone').kind, 'phone');
+  assert.equal(classifySignupNext('steps/signup/password').kind, 'password');
+});
+
+test('parseLifecycleWrb reads error codes when payload null', () => {
+  const sample = `)]}'
+
+107
+[["wrb.fr","ZNd7Td",null,null,null,[13],"generic"],["di",173]]
+`;
+  const p = parseLifecycleWrb(sample, 'ZNd7Td');
+  assert.deepEqual(p.errorCodes, [13]);
+  assert.equal(p.next, undefined);
 });
 
 test('buildSubmitUsernameParams strips domain', () => {

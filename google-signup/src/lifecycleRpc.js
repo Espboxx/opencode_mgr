@@ -19,8 +19,10 @@ export const RPC = {
   enterUsername: 'xdYwpe',
   /** Submit gmail local-part → password */
   submitUsername: 'NHJMOd',
-  /** Enter password step */
+  /** Enter password step (page load) */
   enterPassword: 'dOJftd',
+  /** Submit password (+ BG + recaptcha) */
+  submitPassword: 'ZNd7Td',
 };
 
 /** Gender codes observed in chrome eOY7Bb (Male=1). */
@@ -154,6 +156,15 @@ export function parseLifecycleWrb(text, rpcid) {
         if (!Array.isArray(row)) continue;
         if (row[0] === 'wrb.fr' && (!rpcid || row[1] === rpcid)) {
           const payload = row[2];
+          // Google error form: ["wrb.fr","ZNd7Td",null,null,null,[13],"generic"]
+          const errCodes = Array.isArray(row[5]) ? row[5] : null;
+          if (payload == null && errCodes) {
+            return {
+              empty: true,
+              errorCodes: errCodes,
+              raw: JSON.stringify(row),
+            };
+          }
           let next;
           if (typeof payload === 'string') {
             try {
@@ -165,14 +176,21 @@ export function parseLifecycleWrb(text, rpcid) {
           } else {
             next = findStepPath(payload);
           }
-          return { next, raw: typeof payload === 'string' ? payload : JSON.stringify(payload) };
+          return {
+            next,
+            errorCodes: errCodes,
+            raw:
+              typeof payload === 'string'
+                ? payload
+                : JSON.stringify(payload),
+          };
         }
       }
     }
   } catch {
     /* fall through */
   }
-  const m = text.match(/steps\/signup\/[a-z0-9_]+/i);
+  const m = text.match(/steps\/signup\/[a-z0-9_/]+/i);
   if (m) return { next: m[0] };
   return { empty: !/wrb\.fr/i.test(text) };
 }
@@ -272,4 +290,42 @@ export function buildSubmitUsernameParams(username) {
     .trim()
     .toLowerCase();
   return [local, 1, 0, null, [null, null, null, null, 0, 211026], 0, 40];
+}
+
+/**
+ * Chrome ZNd7Td password submit.
+ * [ password, [ bgToken, null, null, null, null, [recaptchaToken, 1] ] ]
+ *
+ * @param {object} o
+ * @param {string} o.password
+ * @param {string} o.bgToken
+ * @param {string|null} [o.recaptchaToken]
+ */
+export function buildSubmitPasswordParams(o) {
+  const captchaSlot =
+    o.recaptchaToken != null && o.recaptchaToken !== ''
+      ? [o.recaptchaToken, 1]
+      : null;
+  return [
+    String(o.password || ''),
+    [o.bgToken || '', null, null, null, null, captchaSlot],
+  ];
+}
+
+/**
+ * Classify next-step path for challenge / error handling.
+ * @param {string|undefined|null} next
+ */
+export function classifySignupNext(next) {
+  const p = String(next || '');
+  if (!p) return { kind: 'empty' };
+  if (/error/i.test(p)) return { kind: 'error', path: p };
+  if (/phone|sms|idv|verification/i.test(p)) return { kind: 'phone', path: p };
+  if (/captcha|challenge|recaptcha/i.test(p)) return { kind: 'captcha', path: p };
+  if (/password/i.test(p)) return { kind: 'password', path: p };
+  if (/username/i.test(p)) return { kind: 'username', path: p };
+  if (/birthday/i.test(p)) return { kind: 'birthday', path: p };
+  if (/term|privacy|confirmation|success|home|myaccount|ManageAccount/i.test(p))
+    return { kind: 'successish', path: p };
+  return { kind: 'other', path: p };
 }
