@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('api', {
   getAccounts: () => ipcRenderer.invoke('get-accounts'),
   /** @returns {Promise<{mode:string,label:string,fallback:boolean,accountsTxt:string,accountsTxtExists:boolean}>} */
   getLoginConfig: () => ipcRenderer.invoke('get-login-config'),
+  /** 优先复用有效 auth session；服务端确认失效后自动协议重登。 */
   loginOne: (email) => ipcRenderer.invoke('login-one', email),
   refreshAll: () => ipcRenderer.invoke('refresh-all'),
   refreshOne: (email) => ipcRenderer.invoke('refresh-one', email),

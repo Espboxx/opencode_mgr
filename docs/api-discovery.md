@@ -185,7 +185,12 @@ CLI：`node scripts/login-protocol.mjs [email] [zero|pure|browser]`
 
 - fresh 账号（rogurgaonkvs.in）成功率高；captcha 时 headless 会抛错。
 - **session 持久化**：`auth` cookie ~1 年；dashboard 已是纯 HTTP。
-- CLI：`node scripts/login-protocol.mjs [email] [pure|browser]`
+- **GUI 秒级登录（2026-07-17）**：优先用持久化 `auth` cookie 并行请求
+  `/workspace/<id>/go` 与 `/keys` 做服务端校验；校验成功直接复用，明确返回空鉴权数据时才重走 Google OAuth。
+  重复导入同账号仅在密码未变化时走此快路径，密码变化会强制执行完整认证。
+  校验使用 2.5s 上限且不重试，网络错误会保留原 session，避免链路抖动触发一次 8–12s 的完整重登。
+  本地实测同一账号完整协议登录 `12.16s`，有效 session 校验并刷新 dashboard `0.77s`。
+- CLI：`node scripts/login-protocol.mjs [email] [purecalc|zero]`
 
 ## 对原 spec/plan 的影响
 

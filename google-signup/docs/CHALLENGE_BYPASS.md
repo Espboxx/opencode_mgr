@@ -5,8 +5,17 @@
 | Gate | When | Wire |
 |------|------|------|
 | reCAPTCHA enterprise (invisible) | birthday Next, password Next | sitekey `6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is`; token in RPC body slot |
-| Phone IDV | after password (risk-dependent) | lifecycle step path containing phone/sms/idv |
+| Phone IDV (QR “mophone”) | **after successful ZNd7Td** (observed LIVE) | `steps/signup/mophoneverification/initial` — QR scan with phone Camera app (not classic SMS entry first) |
 | Hard error `steps/signup/error/1` | stale session / high risk / bad token | “Sorry, we could not create your Google Account” |
+
+### LIVE proof (2026-07-17 browser `signup-pw-fresh`)
+
+- Password + BG + enterprise captcha → **ZNd7Td 200** → `mophoneverification/initial`
+- UI: “Verify some info… Scan the QR code with your phone”
+- Capture: `data/browser_pw/submit_password_success.json`
+
+**QR 页不是风控决策点。** 决策在 `ZNd7Td` 返回的 next path。  
+完整拆解见 **`RISK_GATES.md`**（IP/TL/browserinfo/captcha/BG/历史）。
 
 ## What is **not** a free bypass
 

@@ -170,12 +170,18 @@ function extractDashboardRaw(goHtml, keysHtml) {
  * 纯 HTTP 取 dashboard（/go + /keys 并行 GET，提取 SSR 字面量）。
  * 不依赖 puppeteer。返回 mapDashboard 兼容的 DashboardData。
  */
-export async function fetchDashboardHttp(authCookie, workspaceId) {
+export async function fetchDashboardHttp(authCookie, workspaceId, opts = {}) {
   if (!workspaceId) throw new Error('fetchDashboardHttp 需 workspaceId');
   const hdr = { cookie: cookieHeader(authCookie), 'user-agent': UA, accept: 'text/html' };
   const [goR, keysR] = await Promise.all([
-    fetch(`https://opencode.ai/workspace/${workspaceId}/go`, { headers: hdr }),
-    fetch(`https://opencode.ai/workspace/${workspaceId}/keys`, { headers: hdr }),
+    fetch(`https://opencode.ai/workspace/${workspaceId}/go`, {
+      headers: hdr,
+      signal: opts.signal,
+    }),
+    fetch(`https://opencode.ai/workspace/${workspaceId}/keys`, {
+      headers: hdr,
+      signal: opts.signal,
+    }),
   ]);
   if (!goR.ok) throw new Error(`HTTP ${goR.status} on /go`);
   const [goHtml, keysHtml] = await Promise.all([goR.text(), keysR.ok ? keysR.text() : Promise.resolve('')]);
@@ -185,10 +191,11 @@ export async function fetchDashboardHttp(authCookie, workspaceId) {
 /**
  * 纯 HTTP 取 workspaceId（/auth 302 → /workspace/<id>，fetch follow redirect）。
  */
-export async function getWorkspaceIdHttp(authCookie) {
+export async function getWorkspaceIdHttp(authCookie, opts = {}) {
   const r = await fetch('https://opencode.ai/auth', {
     headers: { cookie: cookieHeader(authCookie), 'user-agent': UA },
     redirect: 'follow',
+    signal: opts.signal,
   });
   const m = r.url.match(/\/workspace\/([^/?#]+)/);
   return m ? m[1] : null;

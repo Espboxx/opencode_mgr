@@ -7,6 +7,7 @@ import { fetchDashboardHttp, getWorkspaceIdHttp } from './opencodeClient.js';
 import { mapPool } from './processUtil.js';
 import { parseAccounts, parseAccountLines } from './accountParser.js';
 import { readFileSync, existsSync } from 'node:fs';
+import { resolveLoginSession } from './loginSession.js';
 
 // Electron GUI: purecalc only (jsdom + in-VM chrome-band seal). No Chromium mint.
 if (!process.env.OPENCODE_LOGIN_MODE) {
@@ -118,6 +119,13 @@ const LOGIN_CONCURRENCY = Math.max(
   1,
   Number(process.env.OPENCODE_LOGIN_CONCURRENCY || 3)
 );
+/** Cached-session validation stays bounded so the fast path remains seconds-level. */
+const sessionReuseTimeout = Number(
+  process.env.OPENCODE_SESSION_REUSE_TIMEOUT_MS || 2500
+);
+const SESSION_REUSE_TIMEOUT_MS = Number.isFinite(sessionReuseTimeout)
+  ? Math.max(500, sessionReuseTimeout)
+  : 2500;
 
 let records = []; // AccountRecord[]
 let isRefreshing = false;
@@ -191,31 +199,44 @@ function pushAll() {
  * 纯 HTTP 抓取单账号（主进程内，~400ms）。
  * 自动重试 1 次：瞬时失败重试；session 失效不重试。
  */
-async function fetchOneHttp(authCookie, workspaceId) {
+async function fetchOneHttp(authCookie, workspaceId, opts = {}) {
   const run = async () => {
     try {
+      const signal =
+        opts.timeoutMs &&
+        typeof AbortSignal !== 'undefined' &&
+        typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(opts.timeoutMs)
+          : undefined;
       let wid = workspaceId || null;
-      if (!wid) wid = await getWorkspaceIdHttp(authCookie);
-      const dashboard = await fetchDashboardHttp(authCookie, wid);
+      if (!wid) wid = await getWorkspaceIdHttp(authCookie, { signal });
+      const dashboard = await fetchDashboardHttp(authCookie, wid, { signal });
       const authDead =
         wid == null ||
         (dashboard.email === null &&
           dashboard.limits.fiveHour === null &&
           dashboard.balance === null);
-      if (authDead) return { ok: false, error: 'session expired or invalid' };
+      if (authDead) {
+        return {
+          ok: false,
+          kind: 'auth',
+          error: 'session expired or invalid',
+        };
+      }
       return { ok: true, workspaceId: wid, dashboard };
     } catch (e) {
-      return { ok: false, error: e.message || String(e) };
+      return {
+        ok: false,
+        kind: 'network',
+        error: e.message || String(e),
+      };
     }
   };
 
   let res = await run();
-  if (!res.ok) {
-    const sessionDead = /session expired|invalid/i.test(res.error || '');
-    if (!sessionDead) {
-      res = await run();
-      if (!res.ok) res.error = (res.error || '') + '（重试后仍失败）';
-    }
+  if (!res.ok && res.kind !== 'auth' && opts.retry !== false) {
+    res = await run();
+    if (!res.ok) res.error = (res.error || '') + '（重试后仍失败）';
   }
   return res;
 }
@@ -288,50 +309,113 @@ async function ensureSession(record, opts = {}) {
   return record.session;
 }
 
+function applyFetchSuccess(record, res) {
+  if (res.workspaceId) record.workspaceId = res.workspaceId;
+  record.dashboard = res.dashboard;
+  record.lastFetchAt = Date.now();
+  record.status = '在线';
+  record.lastError = undefined;
+  const realEmail = res.dashboard && res.dashboard.email;
+  if (
+    realEmail &&
+    record.email !== realEmail &&
+    !/^\(添加中/.test(record.email || '')
+  ) {
+    record.email = realEmail;
+  }
+  persist();
+}
+
+function applyFetchFailure(record, res) {
+  record.status = '在线(数据失败)';
+  record.lastError = res?.error || '未知错误';
+  persist();
+}
+
 async function doFetchOne(record, { announce = true } = {}) {
-  if (!record.session) return;
+  if (!record.session) {
+    return { ok: false, kind: 'auth', error: 'session missing' };
+  }
   if (announce) {
     record.status = '刷新中';
     record.lastError = undefined;
     push(record);
   }
-  try {
-    const res = await fetchOneHttp(record.session.authCookie, record.workspaceId);
-    if (!res.ok) throw new Error(res.error || '未知错误');
-    if (res.workspaceId) record.workspaceId = res.workspaceId;
-    record.dashboard = res.dashboard;
-    record.lastFetchAt = Date.now();
-    record.status = '在线';
-    record.lastError = undefined;
-    // 登错号保护：dashboard.email 与 record.email 不一致且 record 非占位 → 更新
-    const realEmail = res.dashboard && res.dashboard.email;
-    if (realEmail && record.email !== realEmail && !/^\(添加中/.test(record.email || '')) {
-      record.email = realEmail;
-    }
-    persist();
-  } catch (e) {
-    record.status = '在线(数据失败)';
-    record.lastError = e.message;
-  }
+  const res = await fetchOneHttp(
+    record.session.authCookie,
+    record.workspaceId
+  );
+  if (res.ok) applyFetchSuccess(record, res);
+  else applyFetchFailure(record, res);
   push(record);
+  return res;
 }
 
-async function doLoginOne(record, { force = true } = {}) {
+async function loginRecordSessionFirst(record, { force = false } = {}) {
+  const startedAt = Date.now();
+  const outcome = await resolveLoginSession({
+    session: record.session,
+    force,
+    validateCached: (session) =>
+      fetchOneHttp(session.authCookie, record.workspaceId, {
+        timeoutMs: SESSION_REUSE_TIMEOUT_MS,
+        retry: false,
+      }),
+    loginFresh: async (reason) => {
+      if (reason?.kind === 'auth') {
+        pushStatus(`会话失效 · 自动协议重登 · ${record.email || ''}`);
+      }
+      const hadSession = Boolean(record.session);
+      record.session = undefined;
+      if (hadSession) persist();
+      return ensureSession(record, { force: true });
+    },
+  });
+
+  if (outcome.source === 'session') {
+    record.lastSessionReuseAt = Date.now();
+    record.lastSessionReuseMs = Date.now() - startedAt;
+    applyFetchSuccess(record, outcome.validation);
+    push(record);
+    pushStatus(
+      `登录成功 · 会话复用 · ${record.lastSessionReuseMs}ms · ${record.email || ''}`
+    );
+    return outcome;
+  }
+
+  if (outcome.source === 'session-unavailable') {
+    applyFetchFailure(record, outcome.validation);
+    push(record);
+    pushStatus(
+      `会话已保留 · 校验暂不可用 · ${record.email || ''} · ${outcome.validation?.error || '网络错误'}`
+    );
+    return outcome;
+  }
+
+  record.status = '在线';
+  record.lastError = undefined;
+  push(record);
+  const loginMs = record.lastLoginMeta?.ms;
+  pushStatus(
+    `登录成功 · ${record.email || ''}${
+      typeof loginMs === 'number' ? ` · ${Math.round(loginMs)}ms` : ''
+    } · 拉取额度…`
+  );
+  await doFetchOne(record);
+  pushStatus('');
+  return outcome;
+}
+
+async function doLoginOne(record, { force = false } = {}) {
   record.status = '登录中';
   record.lastError = undefined;
   push(record);
   try {
-    if (force) record.session = undefined;
-    await ensureSession(record, { force: true });
-    record.status = '在线';
-    record.lastError = undefined;
-    push(record);
-    pushStatus(`登录成功 · ${record.email || ''} · 拉取额度…`);
-    await doFetchOne(record);
-    pushStatus('');
+    await loginRecordSessionFirst(record, { force });
   } catch (e) {
     record.status = '失败';
     record.lastError = e.message;
+    persist();
     push(record);
     pushStatus(`登录失败 · ${record.email || ''} · ${e.message || e}`);
   }
@@ -362,7 +446,6 @@ async function addAccount(account) {
   if (!account?.email || !account?.password) {
     throw new Error('协议登录需要 email 与 password');
   }
-  const mode = resolveLoginMode();
   const rec = {
     id: newRecordId(),
     email: account.email,
@@ -371,6 +454,9 @@ async function addAccount(account) {
   };
   // 同 email 已存在则复用行
   const existing = records.find((r) => r.email === account.email) || null;
+  const samePassword = Boolean(
+    existing && existing.password === account.password
+  );
   const target = existing || rec;
   if (!existing) {
     records.push(rec);
@@ -379,74 +465,12 @@ async function addAccount(account) {
     target.password = account.password;
     target.status = '登录中';
     target.lastError = undefined;
-    target.session = undefined;
     push(target);
   }
   try {
-    pushStatus(`协议登录 · ${loginModeLabel(mode)} · ${account.email}`);
-    const result = await loginAccount(
-      { email: account.email, password: account.password },
-      {
-        mode,
-        mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 4),
-        mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 1),
-        onProgress: (p) => {
-          const par =
-            p?.parallel && p.parallel > 1 ? ` ×${p.parallel}` : '';
-          if (p?.phase === 'mint') {
-            pushStatus(
-              `铸 token · ${p.try}/${p.tries}${par} · ${account.email}` +
-                (p.afterR52 != null ? ` · afterR52=${p.afterR52}` : '')
-            );
-          } else if (p?.phase === 'mi') {
-            pushStatus(
-              `MI613e · ${p.try}/${p.tries}${par}` +
-                (p.TL ? ' · TL' : p.uicd ? ' · uicd' : '') +
-                ` · ${account.email}`
-            );
-          }
-        },
-      }
-    );
-    target.session = {
-      authCookie: result.authCookie,
-      expiresAt: result.expiresAt,
-    };
-    target.loginMode = mode;
-    if (result.meta && typeof result.meta === 'object') {
-      target.lastLoginMeta = {
-        mode: result.meta.mode || mode,
-        mintEngine: result.meta.mintEngine || result.meta.mode,
-        miStatus: result.meta.miStatus,
-        b4Status: result.meta.b4Status,
-        cbStatus: result.meta.cbStatus,
-        ms: result.meta.ms,
-        mint: result.meta.mint
-          ? {
-              engine: result.meta.mint.engine,
-              len: result.meta.mint.len,
-              try: result.meta.mint.try,
-              afterR52: result.meta.mint.afterR52,
-            }
-          : undefined,
-      };
-    }
-    target.status = '在线';
-    target.lastError = undefined;
-    push(target);
-    const ms =
-      result.meta && typeof result.meta.ms === 'number'
-        ? Math.round(result.meta.ms) + 'ms'
-        : '';
-    pushStatus(
-      `登录成功 · ${target.email}${ms ? ' · ' + ms : ''} · 拉取额度…`
-    );
-    await doFetchOne(target);
-    const realEmail = target.dashboard && target.dashboard.email;
-    if (realEmail) target.email = realEmail;
-    push(target);
-    persist();
-    pushStatus('');
+    await loginRecordSessionFirst(target, {
+      force: Boolean(existing && !samePassword),
+    });
   } catch (e) {
     if (!existing) {
       records = records.filter((r) => r !== target);
@@ -532,7 +556,7 @@ ipcMain.handle('get-accounts', () => publicList());
 ipcMain.handle('get-login-config', () => getLoginConfig());
 ipcMain.handle('login-one', async (_e, idOrEmail) => {
   const r = findRecord(idOrEmail);
-  if (r) await doLoginOne(r, { force: true });
+  if (r) await doLoginOne(r, { force: false });
   return publicList();
 });
 ipcMain.handle('refresh-all', async () => {

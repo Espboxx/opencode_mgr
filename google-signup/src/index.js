@@ -33,4 +33,9 @@ export {
   buildSubmitPasswordParams,
   lifecycleStepUrl,
   classifySignupNext,
+  isNonMophoneNext,
+  isNoPhoneNoQrNext,
+  classifyPasswordOutcome,
+  buildBrowserInfoParams,
+  postBrowserInfo,
 } from './lifecycleRpc.js';

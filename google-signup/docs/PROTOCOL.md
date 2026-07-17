@@ -104,30 +104,71 @@ Also: recaptcha enterprise sitekey `6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is` (i
 
 ```
 rpcids=NHJMOd
-inner: ["alexrivera48291", 1, 0, null, [null,null,null,null,0,211026], 0, 40]
+inner: ["jordanblake91734", 1, 0, null, [null,null,null,null,0,20208], 0, 40]
 → steps/signup/password
 ```
 
-Enter password step: `dOJftd` with mostly nulls (page load).
-
-## Password submit (Chrome 2026-07-17) — captured
-
+Enter password step `dOJftd` (page load) returns confirmation:
 ```
-rpcids=ZNd7Td
-source-path=/lifecycle/steps/signup/password
-inner: [ "password", [ "<bgToken>", null, null, null, null, [ "0cAFcWeA…recaptcha", 1 ] ] ]
+[true, true, false, "Jordan", true, "jordanblake91734"]
 ```
 
-Stale multi-hour session returned `steps/signup/error/1` (“could not create”).  
-Fresh pure protocol path should re-mint BG before this hop.
+## Password submit (Chrome LIVE 2026-07-17) — SUCCESS
+
+Fresh isolated session `signup-pw-fresh`:
+
+```
+POST batchexecute?rpcids=ZNd7Td&source-path=/lifecycle/steps/signup/password
+  &f.sid=…&bl=…&TL=…&dsh=…&_reqid=…&rt=c
+
+Body f.req:
+  [[["ZNd7Td","[\"PASSWORD\",[\"<bgAngleToken>\",null,null,null,null,[\"0cAFcWeA…recaptcha\",1]]]",null,"generic"]]]
+  &at=<SNlM0e>
+
+Pre-flight (same click):
+  POST recaptcha/enterprise/reload?k=6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is
+  → rresp token 0cAFcWeA… (action=signup)
+
+Response wrb.fr (HTTP 200):
+  [[[[ "steps/signup/mophoneverification/initial" ]]]]
+```
+
+**Result:** password hop accepted. Next is **mobile QR phone verification**, not `error/1`.
+
+| Field | Live value notes |
+|-------|------------------|
+| password | plaintext in slot 0 |
+| bg | `<pmp…` angle token (~2k), mint on password page |
+| recaptcha | enterprise `0cAFcWeA…` + flag `1` in slot `[1][5]` |
+| sitekey | `6Lf-_ekqAAAAAO4AXrJISaHw4_bW76NcfwhLN7Is` |
+| next | `steps/signup/mophoneverification/initial` |
+
+Stale multi-hour session previously returned `steps/signup/error/1`.  
+Without recaptcha token pure path often gets wrb error `[13]`.
+
+### Full RPC chain (this session)
+
+| order | rpcid | path | role |
+|------:|-------|------|------|
+| 1 | MjyMj | name | page probe |
+| 2 | E815hb | name | submit name |
+| 3 | ink9M | birthdaygender | enter |
+| 4 | eOY7Bb | birthdaygender | submit DOB+gender (+ captcha) |
+| 5 | xdYwpe | username | enter |
+| 6 | NHJMOd | username | submit local-part → password |
+| 7 | dOJftd | password | enter / hydrate |
+| 8 | **ZNd7Td** | password | **submit password → phone** |
+| 9 | QimWOc / gREeLd | mophoneverification | phone QR page |
 
 ## Residual
 
-1. LIVE password on **fresh** session → map next (phone / terms / success)
-2. PhoneProvider when `phone_required`
-3. Optional reCAPTCHA solver via `GOOGLE_SIGNUP_RECAPTCHA`
+1. ~~LIVE password on fresh session~~ **DONE** → next = `mophoneverification/initial` (QR)
+2. **No-phone / no-QR path** = ZNd7Td next ∈ terms/personalization/recovery (server risk), **not** a skip RPC — see `docs/NO_PHONE_PROTOCOL.md`
+3. reCAPTCHA solver or browser-mint token via `GOOGLE_SIGNUP_RECAPTCHA` for pure path
 
-See `CHALLENGE_BYPASS.md` for phone/captcha strategy (no free magic skip).
+Helpers: `isNoPhoneNoQrNext`, `classifyPasswordOutcome` in `lifecycleRpc.js`.  
+See `CHALLENGE_BYPASS.md` / `RISK_GATES.md`.  
+Capture dump: `data/browser_pw/submit_password_success.json`
 
 ## Artifacts
 
@@ -135,4 +176,9 @@ Under `google-signup/data/` (gitignored contents):
 
 - `last_signup.html` — last LIVE page
 - `last_run.json` — last `runSignup` result
+- `browser_pw/submit_password_success.json` — LIVE ZNd7Td success
 - `signup_full.html` / `signup_ui.js` — research dumps
+- `js/named/` — **downloaded BOQ views + recaptcha + BG program** (~13.7MB)
+- `js/protocol_index/` — local hard-chew index (`chew_notes.json`, `PROTOCOL_LOCAL.md`)
+
+See **`docs/PROTOCOL_LOCAL.md`** for offline reverse notes (rpcids not in BOQ plaintext; BG/recaptcha are).

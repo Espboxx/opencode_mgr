@@ -12,6 +12,10 @@ import {
   buildSubmitPasswordParams,
   lifecycleStepUrl,
   classifySignupNext,
+  isNonMophoneNext,
+  isNoPhoneNoQrNext,
+  classifyPasswordOutcome,
+  buildBrowserInfoParams,
 } from '../src/lifecycleRpc.js';
 
 test('buildSubmitNameParams chrome shape', () => {
@@ -93,6 +97,79 @@ test('classifySignupNext maps phone/error/captcha', () => {
   assert.equal(classifySignupNext('steps/signup/error/1').kind, 'error');
   assert.equal(classifySignupNext('steps/signup/phone').kind, 'phone');
   assert.equal(classifySignupNext('steps/signup/password').kind, 'password');
+});
+
+test('classifySignupNext tags mophone QR subtype', () => {
+  const c = classifySignupNext(
+    'steps/signup/mophoneverification/initial'
+  );
+  assert.equal(c.kind, 'phone');
+  assert.equal(c.subtype, 'mophone_qr');
+});
+
+test('isNonMophoneNext rejects mophone and error, accepts terms', () => {
+  assert.equal(
+    isNonMophoneNext('steps/signup/mophoneverification/initial'),
+    false
+  );
+  assert.equal(isNonMophoneNext('steps/signup/error/1'), false);
+  assert.equal(isNonMophoneNext(null), false);
+  assert.equal(isNonMophoneNext('steps/signup/terms'), true);
+  assert.equal(isNonMophoneNext('steps/signup/phone'), true);
+  const bi = buildBrowserInfoParams({ screenH: 1080, screenW: 1920 });
+  assert.equal(bi[0], 9);
+  assert.deepEqual(bi[3], [null, 1080, 1920]);
+});
+
+test('isNoPhoneNoQrNext rejects all phone gates, accepts terms', () => {
+  assert.equal(
+    isNoPhoneNoQrNext('steps/signup/mophoneverification/initial'),
+    false
+  );
+  assert.equal(isNoPhoneNoQrNext('steps/signup/phone'), false);
+  assert.equal(isNoPhoneNoQrNext('steps/signup/idv'), false);
+  assert.equal(isNoPhoneNoQrNext('steps/signup/error/1'), false);
+  assert.equal(isNoPhoneNoQrNext(null), false);
+  assert.equal(isNoPhoneNoQrNext('steps/signup/terms'), true);
+  assert.equal(isNoPhoneNoQrNext('steps/signup/personalization'), true);
+  assert.equal(isNoPhoneNoQrNext('steps/signup/recovery'), true);
+});
+
+test('classifyPasswordOutcome maps live gates', () => {
+  assert.equal(
+    classifyPasswordOutcome(null, [13]).gate,
+    'wrb_error'
+  );
+  assert.equal(
+    classifyPasswordOutcome('steps/signup/mophoneverification/initial').gate,
+    'phone_qr'
+  );
+  assert.equal(
+    classifyPasswordOutcome('steps/signup/error/1').gate,
+    'hard_error'
+  );
+  assert.equal(
+    classifyPasswordOutcome('steps/signup/phone').gate,
+    'phone_number'
+  );
+  const ok = classifyPasswordOutcome('steps/signup/terms');
+  assert.equal(ok.gate, 'no_phone_no_qr');
+  assert.equal(ok.noPhoneNoQr, true);
+});
+
+test('ZNd7Td password body has no skip-phone slot', () => {
+  const p = buildSubmitPasswordParams({
+    password: 'x',
+    bgToken: '<bg',
+    recaptchaToken: '0cAF',
+  });
+  // Only password + attestation vector — no phone/skip flags
+  assert.equal(p.length, 2);
+  assert.equal(p[0], 'x');
+  assert.equal(p[1].length, 6);
+  assert.deepEqual(p[1][5], ['0cAF', 1]);
+  assert.ok(!JSON.stringify(p).toLowerCase().includes('skip'));
+  assert.ok(!JSON.stringify(p).toLowerCase().includes('phone'));
 });
 
 test('parseLifecycleWrb reads error codes when payload null', () => {

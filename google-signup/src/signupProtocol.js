@@ -47,6 +47,10 @@ import {
   buildSubmitPasswordParams,
   lifecycleStepUrl,
   classifySignupNext,
+  isNonMophoneNext,
+  isNoPhoneNoQrNext,
+  classifyPasswordOutcome,
+  postBrowserInfo,
 } from './lifecycleRpc.js';
 
 /**
@@ -112,6 +116,7 @@ export async function runSignup(opts = {}) {
     }
   };
 
+  // Always a brand-new jar — never reuse prior GAPS/TL cookies across attempts.
   const jar = CookieJar();
   const proxySlot = await proxyPool.acquire();
   const meta = {
@@ -119,6 +124,15 @@ export async function runSignup(opts = {}) {
     proxy: proxySlot.url,
     hasParentHttp,
     stages: [...STAGES],
+    session: {
+      freshJar: true,
+      note: 'new CookieJar per runSignup; no prior __Host-GAPS / TL reuse',
+      proxyUrl: proxySlot.url,
+      proxyId: proxySlot.id,
+      residentialHint:
+        process.env.GOOGLE_SIGNUP_RESIDENTIAL === '1' ||
+        /resid|residential|sticky/i.test(String(proxySlot.url || '')),
+    },
   };
 
   try {
@@ -341,6 +355,22 @@ export async function runSignup(opts = {}) {
       meta.birthdayPage = { err: String(e.message || e).slice(0, 160) };
     }
 
+    // Device signal Chrome posts on step enter (lowers “empty device” score).
+    try {
+      meta.browserInfo = meta.browserInfo || [];
+      const bi1 = await postBrowserInfo(jar, {
+        wiz,
+        dispatcher,
+        referer: bdayUrl,
+      });
+      meta.browserInfo.push({ at: 'birthdaygender', status: bi1.status });
+    } catch (e) {
+      meta.browserInfo = [
+        ...(meta.browserInfo || []),
+        { at: 'birthdaygender', err: String(e.message || e).slice(0, 120) },
+      ];
+    }
+
     // ── birthday + gender submit (Chrome 2026-07-17 eOY7Bb) ──
     // Requires BG angle-token; reCAPTCHA enterprise token also present in chrome
     // (optional slot — try without first; residual if Google rejects).
@@ -494,6 +524,21 @@ export async function runSignup(opts = {}) {
       meta.passwordPage = { err: String(e.message || e).slice(0, 120) };
     }
 
+    try {
+      meta.browserInfo = meta.browserInfo || [];
+      const bi2 = await postBrowserInfo(jar, {
+        wiz,
+        dispatcher,
+        referer: passUrl,
+      });
+      meta.browserInfo.push({ at: 'password', status: bi2.status });
+    } catch (e) {
+      meta.browserInfo = [
+        ...(meta.browserInfo || []),
+        { at: 'password', err: String(e.message || e).slice(0, 120) },
+      ];
+    }
+
     // Optional: re-mint for password step (chrome used a fresh angle token)
     let passBg = mint.token;
     try {
@@ -535,13 +580,21 @@ export async function runSignup(opts = {}) {
     });
     const passParsed = parseLifecycleWrb(passPack.text, RPC.submitPassword);
     const passClass = classifySignupNext(passParsed.next);
+    const passOutcome = classifyPasswordOutcome(
+      passParsed.next,
+      passParsed.errorCodes
+    );
     meta.passwordSubmit = {
       status: passPack.status,
       next: passParsed.next || null,
       kind: passClass.kind,
+      subtype: passClass.subtype || null,
       errorCodes: passParsed.errorCodes || null,
       bodyHead: passPack.text?.slice?.(0, 280),
       hadRecaptcha: !!process.env.GOOGLE_SIGNUP_RECAPTCHA,
+      nonMophone: isNonMophoneNext(passParsed.next),
+      noPhoneNoQr: isNoPhoneNoQrNext(passParsed.next),
+      outcome: passOutcome,
     };
 
     // wrb null + [13] etc. = rejected (often captcha / risk / bad BG)

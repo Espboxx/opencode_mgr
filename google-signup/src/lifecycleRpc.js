@@ -279,7 +279,7 @@ export function lifecycleStepUrl(path, q = {}) {
 
 /**
  * Chrome NHJMOd username submit.
- * ["localpart", 1, 0, null, [null,null,null,null,0,211026], 0, 40]
+ * Live 2026-07-17: ["localpart", 1, 0, null, [null,null,null,null,0,20208], 0, 40]
  * Last numbers look like device/feature flags — keep chrome defaults.
  *
  * @param {string} username  gmail local-part only (no @gmail.com)
@@ -289,7 +289,7 @@ export function buildSubmitUsernameParams(username) {
     .replace(/@gmail\.com$/i, '')
     .trim()
     .toLowerCase();
-  return [local, 1, 0, null, [null, null, null, null, 0, 211026], 0, 40];
+  return [local, 1, 0, null, [null, null, null, null, 0, 20208], 0, 40];
 }
 
 /**
@@ -320,6 +320,8 @@ export function classifySignupNext(next) {
   const p = String(next || '');
   if (!p) return { kind: 'empty' };
   if (/error/i.test(p)) return { kind: 'error', path: p };
+  // QR mobile-handoff is a phone gate (not terms/success)
+  if (/mophone/i.test(p)) return { kind: 'phone', path: p, subtype: 'mophone_qr' };
   if (/phone|sms|idv|verification/i.test(p)) return { kind: 'phone', path: p };
   if (/captcha|challenge|recaptcha/i.test(p)) return { kind: 'captcha', path: p };
   if (/password/i.test(p)) return { kind: 'password', path: p };
@@ -328,4 +330,178 @@ export function classifySignupNext(next) {
   if (/term|privacy|confirmation|success|home|myaccount|ManageAccount/i.test(p))
     return { kind: 'successish', path: p };
   return { kind: 'other', path: p };
+}
+
+/**
+ * True when ZNd7Td next is present and is not a mophone/QR gate.
+ * Empty / error / wrb-only failures are false (not a successful non-QR hop).
+ * SMS phone entry (non-mophone path) counts as non-mophone for this gate.
+ * @param {string|null|undefined} next
+ */
+export function isNonMophoneNext(next) {
+  const p = String(next || '');
+  if (!p) return false;
+  if (/mophone/i.test(p)) return false;
+  if (/error/i.test(p)) return false;
+  return true;
+}
+
+/**
+ * Stricter gate: no phone number IDV AND no QR mophone.
+ * Target for "免手机号 + 免扫码" protocol success after ZNd7Td.
+ * Accepts terms / personalization / recovery / confirmation / successish / other
+ * non-phone paths only.
+ *
+ * @param {string|null|undefined} next
+ */
+export function isNoPhoneNoQrNext(next) {
+  const p = String(next || '');
+  if (!p) return false;
+  if (/error/i.test(p)) return false;
+  if (/mophone/i.test(p)) return false;
+  if (/phone|sms|idv|verification/i.test(p)) return false;
+  const c = classifySignupNext(p);
+  // successish + unknown non-phone steps (server may invent path names)
+  return c.kind === 'successish' || c.kind === 'other';
+}
+
+/**
+ * Full taxonomy for password-submit next path (protocol reverse aid).
+ * @param {string|null|undefined} next
+ * @param {number[]|null|undefined} [errorCodes]
+ */
+export function classifyPasswordOutcome(next, errorCodes) {
+  if (errorCodes?.length && !next) {
+    return {
+      gate: 'wrb_error',
+      codes: errorCodes,
+      noPhoneNoQr: false,
+      note:
+        errorCodes.includes(13)
+          ? 'missing/invalid recaptcha or risk token — fix captcha/BG before phone discussion'
+          : 'wrb error without next',
+    };
+  }
+  const p = String(next || '');
+  if (!p) {
+    return { gate: 'empty', noPhoneNoQr: false, note: 'no next path' };
+  }
+  if (/error/i.test(p)) {
+    return {
+      gate: 'hard_error',
+      path: p,
+      noPhoneNoQr: false,
+      note: 'session/risk hard fail (e.g. error/1)',
+    };
+  }
+  if (/mophone/i.test(p)) {
+    return {
+      gate: 'phone_qr',
+      path: p,
+      noPhoneNoQr: false,
+      note: 'server chose QR mobile handoff — not a client skip failure',
+    };
+  }
+  if (/phone|sms|idv|verification/i.test(p)) {
+    return {
+      gate: 'phone_number',
+      path: p,
+      noPhoneNoQr: false,
+      note: 'SMS/IDV phone number step — still phone, not QR',
+    };
+  }
+  if (isNoPhoneNoQrNext(p)) {
+    return {
+      gate: 'no_phone_no_qr',
+      path: p,
+      kind: classifySignupNext(p).kind,
+      noPhoneNoQr: true,
+      note: 'target branch for no-phone protocol',
+    };
+  }
+  return {
+    gate: 'other',
+    path: p,
+    kind: classifySignupNext(p).kind,
+    noPhoneNoQr: false,
+  };
+}
+
+/**
+ * Chrome browserinfo body (LIVE 2026-07-17).
+ * f.req = [9,1,1.5,[null,H,W],[null,vh,vw],[1,1,null,1],[0,2,2]]
+ *
+ * @param {object} [o]
+ * @param {number} [o.screenH]
+ * @param {number} [o.screenW]
+ * @param {number} [o.viewH]
+ * @param {number} [o.viewW]
+ * @param {number} [o.dpr]
+ */
+export function buildBrowserInfoParams(o = {}) {
+  const screenH = o.screenH ?? 1080;
+  const screenW = o.screenW ?? 1920;
+  const viewH = o.viewH ?? 916;
+  const viewW = o.viewW ?? 1541;
+  const dpr = o.dpr ?? 1;
+  return [
+    9,
+    1,
+    dpr,
+    [null, screenH, screenW],
+    [null, viewH, viewW],
+    [1, 1, null, 1],
+    [0, 2, 2],
+  ];
+}
+
+/**
+ * POST AccountLifecyclePlatformSignupUi/browserinfo (device signal).
+ * Chrome fires this on step transitions; pure path should mirror it.
+ *
+ * @param {object} jar
+ * @param {object} o
+ * @param {object} o.wiz
+ * @param {object} [o.dispatcher]
+ * @param {string} [o.referer]
+ * @param {object} [o.device]
+ */
+export async function postBrowserInfo(jar, o) {
+  const wiz = o.wiz || {};
+  const qs = new URLSearchParams({
+    'f.sid': String(wiz.fSid || ''),
+    bl: wiz.bl || '',
+    hl: o.hl || 'en',
+    rt: 'j',
+  });
+  if (wiz.TL) qs.set('TL', wiz.TL);
+  if (wiz.dsh) qs.set('dsh', wiz.dsh);
+  qs.set(
+    '_reqid',
+    String(o.reqid ?? 100000 + Math.floor(Math.random() * 900000))
+  );
+  const url =
+    'https://accounts.google.com/lifecycle/_/AccountLifecyclePlatformSignupUi/browserinfo?' +
+    qs.toString();
+  const params = buildBrowserInfoParams(o.device || {});
+  const body = new URLSearchParams({
+    'f.req': JSON.stringify(params),
+    at: wiz.at || '',
+  }).toString();
+  const res = await jarFetch(jar, url, {
+    method: 'POST',
+    body,
+    headers: {
+      accept: '*/*',
+      'content-type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      origin: 'https://accounts.google.com',
+      referer: o.referer || 'https://accounts.google.com/',
+      'x-same-domain': '1',
+    },
+    dispatcher: o.dispatcher,
+    retries: 1,
+    navigate: false,
+  });
+  const text = await res.text();
+  return { status: res.status, url, text: text.slice(0, 200), params };
 }

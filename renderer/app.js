@@ -161,7 +161,7 @@ function render() {
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.month)}</td>
       <td class="time">${fmtTime(r.lastFetchAt)}</td>
       <td class="ops">
-        <button data-act="login" data-key="${key}" ${r.status === '登录中' ? 'disabled' : ''}>重登</button>
+        <button data-act="login" data-key="${key}" title="优先复用有效会话；失效时自动重新认证" ${r.status === '登录中' ? 'disabled' : ''}>快速登录</button>
         <button data-act="refresh" data-key="${key}" ${r.status === '刷新中' ? 'disabled' : ''}>刷新</button>
         <button data-act="keys" data-key="${key}">Keys</button>
         <button data-act="note" data-key="${key}">${r.note ? '备注●' : '备注'}</button>
@@ -383,7 +383,7 @@ tbody.addEventListener('click', async (e) => {
   const r = findByKey(key);
   if (act === 'login') {
     const mode = (loginConfig && loginConfig.mode) || 'purecalc';
-    setBusy(true, `重登 · ${mode} · ${(r && r.email) || key}`);
+    setBusy(true, `快速登录 · ${mode} · ${(r && r.email) || key}`);
     try {
       records = (await window.api.loginOne(key)) || records;
       render();
