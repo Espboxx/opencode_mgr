@@ -59,3 +59,66 @@ test('parseAccountLines 只认行格式', async () => {
   assert.equal(lines.length, 1);
   assert.equal(lines[0].email, 'u@x.com');
 });
+
+test('parseGithubAccountLines 解析 账号----密码----密钥', async () => {
+  const { parseGithubAccountLines } = await import('../src/accountParser.js');
+  const text = [
+    's2t50yxiu0----KFYpuz8ktEYF!SKI----NTNPF32E3IPDS23V',
+    'edzk3178je----jVSJkj7eB6m!eGph----AJRQ6HOK7OFAJGGV',
+    '# skip',
+    'only-two----password-only',
+  ].join('\n');
+  const accounts = parseGithubAccountLines(text);
+  assert.equal(accounts.length, 3);
+  assert.equal(accounts[0].login, 's2t50yxiu0');
+  assert.equal(accounts[0].password, 'KFYpuz8ktEYF!SKI');
+  assert.equal(accounts[0].totpSecret, 'NTNPF32E3IPDS23V');
+  assert.equal(accounts[1].totpSecret, 'AJRQ6HOK7OFAJGGV');
+  assert.equal(accounts[2].login, 'only-two');
+  assert.equal(accounts[2].password, 'password-only');
+  assert.equal(accounts[2].totpSecret, undefined);
+});
+
+test('parseGithubAccountLines 兼容卡密列表前缀', async () => {
+  const {
+    parseGithubAccountLines,
+    stripGithubCardPrefix,
+  } = await import('../src/accountParser.js');
+  assert.equal(
+    stripGithubCardPrefix('1. 卡密：user----pass----SECRET'),
+    'user----pass----SECRET'
+  );
+  const text = [
+    '【卡密列表】',
+    '1. 卡密：l4revilzke----r6hl09vmRawB!SWw----3CUXYGOGRH2RFQ2M',
+    '2. 卡密：edzk3178je----jVSJkj7eB6m!eGph----ajrq6hok7ofajggv',
+  ].join('\n');
+  const accounts = parseGithubAccountLines(text);
+  assert.equal(accounts.length, 2);
+  assert.equal(accounts[0].login, 'l4revilzke');
+  assert.equal(accounts[0].password, 'r6hl09vmRawB!SWw');
+  assert.equal(accounts[0].totpSecret, '3CUXYGOGRH2RFQ2M');
+  // Base32 规范化为大写
+  assert.equal(accounts[1].totpSecret, 'AJRQ6HOK7OFAJGGV');
+});
+
+test('parseGithubAccountLines 邮箱登录第三段为邮箱密码', async () => {
+  const {
+    parseGithubAccountLines,
+    classifyGithubThirdField,
+  } = await import('../src/accountParser.js');
+  assert.deepEqual(classifyGithubThirdField('NTNPF32E3IPDS23V'), {
+    totpSecret: 'NTNPF32E3IPDS23V',
+  });
+  assert.deepEqual(classifyGithubThirdField('adtwb44948'), {
+    emailPassword: 'adtwb44948',
+  });
+  const accounts = parseGithubAccountLines(
+    'toddwhite6343@outlook.com----adtwb44948----adtwb44948'
+  );
+  assert.equal(accounts.length, 1);
+  assert.equal(accounts[0].login, 'toddwhite6343@outlook.com');
+  assert.equal(accounts[0].password, 'adtwb44948');
+  assert.equal(accounts[0].emailPassword, 'adtwb44948');
+  assert.equal(accounts[0].totpSecret, undefined);
+});

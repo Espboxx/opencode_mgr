@@ -14,7 +14,13 @@ let loginConfig = null;
 
 function setBusy(v, msg) {
   busy = v;
-  const btns = ['btn-refresh-all', 'btn-add-protocol', 'btn-import-txt'];
+  const btns = [
+    'btn-refresh-all',
+    'btn-add-protocol',
+    'btn-add-github',
+    'btn-import-cookie',
+    'btn-import-txt',
+  ];
   for (const id of btns) {
     const el = document.getElementById(id);
     if (el) el.disabled = v;
@@ -49,7 +55,9 @@ function applyLoginConfig(cfg) {
   loginConfig = cfg || null;
   if (!cfg) return;
   if (modeBadge) {
-    modeBadge.textContent = cfg.mode || 'purecalc';
+    modeBadge.textContent = cfg.githubEnabled
+      ? `Google ${cfg.mode || 'purecalc'} + GitHub`
+      : cfg.mode || 'purecalc';
     modeBadge.className = 'mode-badge mode-' + (cfg.mode || 'purecalc');
     const k = cfg.knobs || {};
     modeBadge.title =
@@ -62,9 +70,12 @@ function applyLoginConfig(cfg) {
   }
   if (modeDesc) {
     const k = cfg.knobs;
-    modeDesc.textContent = k
+    const google = k
       ? `${cfg.label || 'purecalc'} · snap${k.SNAP}/c${k.COLLECT} · ST0_MS=${k.ST0_MS} · TL×${k.TL_TRIES}∥${k.PARALLEL}`
       : cfg.label || '';
+    modeDesc.textContent = cfg.githubEnabled
+      ? `${google} · GitHub 纯 HTTP`
+      : google;
   }
   updateStatusBar();
 }
@@ -77,20 +88,71 @@ function updateStatusBar() {
     (r) => r.status === '失败' || r.status === '在线(数据失败)'
   ).length;
   const mode = (loginConfig && loginConfig.mode) || 'purecalc';
+  const modes = loginConfig?.githubEnabled
+    ? `Google ${mode} · GitHub HTTP`
+    : mode;
   statusBar.hidden = false;
   statusBar.classList.remove('live');
+  const inviteCents = records.reduce((sum, r) => {
+    const amount = r?.dashboard?.referral?.availableAmount;
+    if (amount != null) return sum + (Number(amount) || 0);
+    return (
+      sum +
+      availableRewards(r).reduce(
+        (inner, item) => inner + (Number(item.amount) || 0),
+        0
+      )
+    );
+  }, 0);
+  const inviteCount = records.reduce((sum, r) => {
+    const count = r?.dashboard?.referral?.availableCount;
+    if (count != null) return sum + (Number(count) || 0);
+    return sum + availableRewards(r).length;
+  }, 0);
+  const inviteHint =
+    inviteCount > 0
+      ? ` · 可用邀请奖励 $${(inviteCents / 100).toFixed(2)}（${inviteCount}笔）`
+      : '';
   if (!n) {
-    statusBar.textContent = `暂无账号 · 协议模式 ${mode} · 点「协议添加」或「导入测试账号」`;
+    statusBar.textContent = `暂无账号 · ${modes}`;
   } else {
     statusBar.textContent = `${n} 个账号 · ${online} 在线${
       failed ? ` · ${failed} 异常` : ''
-    } · 登录模式 ${mode}`;
+    }${inviteHint} · ${modes}`;
   }
 }
 
 function fmtBalance(b) {
   if (b == null) return '<span class="muted">—</span>';
   return `$${(b / 100).toFixed(2)}`;
+}
+
+function availableRewards(r) {
+  const referral = r?.dashboard?.referral;
+  if (!referral) return [];
+  if (Array.isArray(referral.rewards)) {
+    return referral.rewards.filter((item) => item.status === 'available');
+  }
+  return [];
+}
+
+function fmtInviteReward(r) {
+  const referral = r?.dashboard?.referral;
+  if (!referral) return '<span class="muted">—</span>';
+  const available = availableRewards(r);
+  const amount =
+    referral.availableAmount != null
+      ? referral.availableAmount
+      : available.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const count =
+    referral.availableCount != null ? referral.availableCount : available.length;
+  if (!count || !amount) return '<span class="muted">—</span>';
+  const dollars = `$${(amount / 100).toFixed(2)}`;
+  const hint = available
+    .map((item) => `${item.email || '?'} · $${((item.amount || 0) / 100).toFixed(2)}`)
+    .join('\n');
+  const countLabel = count > 1 ? ` · ${count}笔` : '';
+  return `<span class="invite-available" title="${esc(hint || '可用邀请奖励')}">${dollars}${countLabel}</span>`;
 }
 
 function fmtLimit(l) {
@@ -136,6 +198,22 @@ function rowKey(r) {
   return r.id || r.email;
 }
 
+function providerOf(r) {
+  if (r?.provider) return r.provider;
+  return r?.loginMode === 'cookie-import' ? 'cookie' : 'google';
+}
+
+function providerLabel(provider) {
+  if (provider === 'github') return 'GitHub';
+  if (provider === 'cookie') return 'Cookie';
+  return 'Google';
+}
+
+function preferredKey(r) {
+  const keys = (r && r.dashboard && r.dashboard.keys) || [];
+  return keys.find((key) => key.name === 'Default API Key') || keys[0] || null;
+}
+
 function render() {
   tbody.innerHTML = '';
   for (const r of records) {
@@ -144,11 +222,32 @@ function render() {
     const noSub = d.subscribed === false;
     const errTitle = r.lastError ? esc(r.lastError) : '';
     const key = esc(rowKey(r));
+    const provider = providerOf(r);
+    const loginHint =
+      provider === 'github' && r.login && r.login !== r.email
+        ? `<span class="account-login">${esc(r.login)}</span>`
+        : '';
+    const copyKey = preferredKey(r);
+    const copyKeyId = esc(copyKey?.id ?? '');
+    const copyTitle = copyKey
+      ? `复制 ${copyKey.name || 'API Key'}`
+      : '没有可复制的 Key，请先刷新账号';
+    const inviteReady = availableRewards(r).length > 0;
+    const inviteAmount = r?.dashboard?.referral?.availableAmount || 0;
+    const inviteTitle = inviteReady
+      ? `使用 ${availableRewards(r).length} 笔可用邀请奖励（$${(inviteAmount / 100).toFixed(2)}）`
+      : '没有可用邀请奖励';
     const tr = document.createElement('tr');
     tr.className = rowClass(r);
     tr.dataset.key = rowKey(r);
     tr.innerHTML = `
-      <td class="email" title="${esc(r.email)}">${esc(r.email)}</td>
+      <td class="email" title="${esc(r.email)}">
+        <span class="account-identity">
+          <span class="provider-badge provider-${esc(provider)}">${providerLabel(provider)}</span>
+          <span class="account-email">${esc(r.email)}</span>
+        </span>
+        ${loginHint}
+      </td>
       <td class="note-cell" title="${esc(r.note || '')}">${r.note ? esc(r.note) : '<span class="muted">—</span>'}</td>
       <td title="${errTitle}">${esc(r.status || '—')}${noSub ? ' <span class="muted">(未订阅)</span>' : ''}${
         r.lastError && r.status !== '在线'
@@ -156,13 +255,17 @@ function render() {
           : ''
       }</td>
       <td>${fmtBalance(d.balance)}</td>
+      <td>${fmtInviteReward(r)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.fiveHour)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.week)}</td>
       <td>${noSub ? '<span class="muted">未订阅</span>' : fmtLimit(limits.month)}</td>
       <td class="time">${fmtTime(r.lastFetchAt)}</td>
       <td class="ops">
-        <button data-act="login" data-key="${key}" title="优先复用有效会话；失效时自动重新认证" ${r.status === '登录中' ? 'disabled' : ''}>快速登录</button>
+        <button data-act="login" data-key="${key}" title="强制重新协议登录（不复用旧会话）" ${r.status === '登录中' ? 'disabled' : ''}>重新登录</button>
+        <button data-act="open-browser" data-key="${key}" title="用该账号会话打开 OpenCode 页面" ${r.hasSession ? '' : 'disabled'}>打开账号的浏览器页面</button>
         <button data-act="refresh" data-key="${key}" ${r.status === '刷新中' ? 'disabled' : ''}>刷新</button>
+        <button data-act="apply-invite" data-key="${key}" class="invite-action" title="${esc(inviteTitle)}" ${inviteReady && r.status !== '使用奖励中' ? '' : 'disabled'}>使用奖励</button>
+        <button data-act="copy-key" data-key="${key}" data-key-id="${copyKeyId}" title="${esc(copyTitle)}" ${copyKey ? '' : 'disabled'}>复制 Key</button>
         <button data-act="keys" data-key="${key}">Keys</button>
         <button data-act="note" data-key="${key}">${r.note ? '备注●' : '备注'}</button>
         <button data-act="delete" data-key="${key}" class="danger">删除</button>
@@ -183,6 +286,31 @@ function upsert(rec) {
   if (i >= 0) records[i] = { ...records[i], ...rec };
   else records.push(rec);
   render();
+}
+
+async function copyAccountKey(accountKey, keyId, button) {
+  const record = findByKey(accountKey);
+  const label = (record && record.email) || accountKey;
+  const originalText = button.textContent;
+  button.disabled = true;
+  try {
+    await window.api.copyKey(accountKey, keyId || undefined);
+    button.textContent = '已复制';
+    button.classList.add('copy-success');
+    const message = `已复制 Key · ${label}`;
+    setLiveStatus(message);
+    setTimeout(() => {
+      if (button.isConnected) {
+        button.textContent = originalText;
+        button.classList.remove('copy-success');
+        button.disabled = false;
+      }
+      if (liveStatus === message) setLiveStatus('');
+    }, 1600);
+  } catch (err) {
+    button.disabled = false;
+    await showAlert(err.message || String(err));
+  }
 }
 
 /** Electron sandbox: window.prompt/confirm often no-op. Custom modal instead. */
@@ -299,7 +427,7 @@ function showConfirm(message) {
 document.getElementById('btn-add-protocol').onclick = async () => {
   const mode = (loginConfig && loginConfig.mode) || 'purecalc';
   const form = await showModal({
-    title: '协议添加账号',
+    title: 'Google 登录',
     message:
       `模式：${mode}\n一行一个：email----password\n可粘贴多行同时登录（4 个短横线分隔）`,
     fields: [
@@ -340,8 +468,114 @@ document.getElementById('btn-add-protocol').onclick = async () => {
         (await window.api.addAccount({
           email: m[1].trim(),
           password: m[2].trim(),
+          provider: 'google',
         })) || records;
     }
+    render();
+  } catch (e) {
+    await showAlert(e.message || String(e));
+  } finally {
+    setBusy(false);
+  }
+};
+
+document.getElementById('btn-add-github').onclick = async () => {
+  const form = await showModal({
+    title: 'GitHub 登录',
+    message:
+      '支持两种三字段格式（一行一个）：\n' +
+      '1) 账号----密码----密钥（2FA Base32，本地算验证码）\n' +
+      '2) 邮箱----密码----邮箱密码（无 TOTP 的邮箱登录）\n' +
+      '可直接粘贴带「1. 卡密：」前缀的列表',
+    fields: [
+      {
+        name: 'bulk',
+        label: '卡密列表',
+        type: 'textarea',
+        rows: 10,
+        className: 'bulk-accounts',
+        placeholder:
+          'user1----pass1----BASE32SECRET\ntodd@outlook.com----ghpass----emailpass\n1. 卡密：user3----pass3----BASE32SECRET3',
+      },
+    ],
+    okText: '开始登录',
+  });
+  if (!form) return;
+  const text = (form.bulk || '').trim();
+  if (!text) {
+    await showAlert(
+      '请粘贴卡密：账号----密码----密钥 或 邮箱----密码----邮箱密码'
+    );
+    return;
+  }
+  const lineCount = text.split(/\r?\n/).filter((l) => l.trim()).length;
+  setBusy(
+    true,
+    lineCount > 1
+      ? `GitHub 批量登录 · ${lineCount} 行…`
+      : 'GitHub 登录…'
+  );
+  try {
+    if (typeof window.api.addGithubAccountsBulk === 'function') {
+      records = (await window.api.addGithubAccountsBulk(text)) || records;
+    } else {
+      throw new Error('当前版本不支持批量 GitHub 登录，请重启应用');
+    }
+    render();
+  } catch (e) {
+    await showAlert(e.message || String(e));
+  } finally {
+    setBusy(false);
+  }
+};
+
+document.getElementById('btn-import-cookie').onclick = async () => {
+  const form = await showModal({
+    title: '导入 Cookie',
+    message:
+      '粘贴 opencode.ai 的 auth cookie。\n支持纯值（Fe26.2**…）、auth=…、或完整 Cookie 头。\n导入后跳过协议登录，直接校验并拉取额度。',
+    fields: [
+      {
+        name: 'cookie',
+        label: 'Cookie',
+        type: 'textarea',
+        rows: 6,
+        className: 'bulk-accounts',
+        placeholder:
+          'auth=Fe26.2**…\n或整段：oc_locale=zh; auth=Fe26.2**…; …\n或纯值：Fe26.2**…',
+      },
+      {
+        name: 'email',
+        label: '邮箱（可选，用于覆盖已有账号）',
+        type: 'text',
+        placeholder: '留空则从 cookie 校验后自动识别',
+      },
+      {
+        name: 'note',
+        label: '备注（可选）',
+        type: 'text',
+        placeholder: '可选备注',
+      },
+    ],
+    okText: '导入',
+  });
+  if (!form) return;
+  const cookie = (form.cookie || '').trim();
+  if (!cookie) {
+    await showAlert('请粘贴 cookie');
+    return;
+  }
+  setBusy(true, '导入 cookie · 校验中…');
+  try {
+    if (typeof window.api.importCookie !== 'function') {
+      throw new Error('当前版本不支持导入 Cookie，请重启应用');
+    }
+    records =
+      (await window.api.importCookie({
+        cookie,
+        email: (form.email || '').trim() || undefined,
+        note: (form.note || '').trim() || undefined,
+      })) || records;
     render();
   } catch (e) {
     await showAlert(e.message || String(e));
@@ -382,11 +616,28 @@ tbody.addEventListener('click', async (e) => {
   const act = b.dataset.act;
   const r = findByKey(key);
   if (act === 'login') {
-    const mode = (loginConfig && loginConfig.mode) || 'purecalc';
-    setBusy(true, `快速登录 · ${mode} · ${(r && r.email) || key}`);
+    const mode =
+      providerOf(r) === 'github'
+        ? 'github'
+        : providerOf(r) === 'cookie'
+          ? 'cookie'
+          : (loginConfig && loginConfig.mode) || 'purecalc';
+    setBusy(true, `重新登录 · ${mode} · ${(r && r.email) || key}`);
     try {
       records = (await window.api.loginOne(key)) || records;
       render();
+    } catch (err) {
+      await showAlert(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  } else if (act === 'open-browser') {
+    setBusy(true, `打开浏览器 · ${(r && r.email) || key}`);
+    try {
+      if (typeof window.api.openAccountBrowser !== 'function') {
+        throw new Error('当前版本不支持打开账号页面，请重启应用');
+      }
+      await window.api.openAccountBrowser(key);
     } catch (err) {
       await showAlert(err.message || String(err));
     } finally {
@@ -400,6 +651,35 @@ tbody.addEventListener('click', async (e) => {
     } finally {
       setBusy(false);
     }
+  } else if (act === 'apply-invite') {
+    const available = availableRewards(r);
+    if (!available.length) {
+      await showAlert('没有可用的邀请奖励');
+      return;
+    }
+    const total = available.reduce(
+      (sum, item) => sum + (Number(item.amount) || 0),
+      0
+    );
+    const ok = await showConfirm(
+      `使用 ${(r && r.email) || key} 的 ${available.length} 笔邀请奖励？\n合计 $${(total / 100).toFixed(2)}\n将抵扣该账号的 Go 用量限额。`
+    );
+    if (!ok) return;
+    setBusy(true, `使用邀请奖励 · ${(r && r.email) || key}`);
+    try {
+      if (typeof window.api.applyInviteRewards !== 'function') {
+        throw new Error('当前版本不支持使用邀请奖励，请重启应用');
+      }
+      records = (await window.api.applyInviteRewards(key)) || records;
+      render();
+    } catch (err) {
+      await showAlert(err.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  else if (act === 'copy-key') {
+    await copyAccountKey(key, b.dataset.keyId, b);
   }
   else if (act === 'keys') showKeys(key);
   else if (act === 'note') {
@@ -451,11 +731,11 @@ function showKeys(key) {
     </div>
     ${
       keys.length
-        ? `<table><thead><tr><th>ID</th><th>名称</th><th>显示</th><th>最后使用</th></tr></thead><tbody>
+        ? `<table><thead><tr><th>ID</th><th>名称</th><th>显示</th><th>最后使用</th><th>操作</th></tr></thead><tbody>
       ${keys
         .map(
           (k) =>
-            `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td><code>${esc(k.keyDisplay ?? '—')}</code></td><td>${esc(k.timeUsed ?? '—')}</td></tr>`
+            `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td><code>${esc(k.keyDisplay ?? '—')}</code></td><td>${esc(k.timeUsed ?? '—')}</td><td><button type="button" data-act="copy-key" data-key="${esc(key)}" data-key-id="${esc(k.id ?? '')}" ${k.id ? '' : 'disabled'}>复制</button></td></tr>`
         )
         .join('')}
     </tbody></table>`
@@ -467,6 +747,12 @@ function showKeys(key) {
     delete keyPanel.dataset.key;
   });
 }
+
+keyPanel.addEventListener('click', async (e) => {
+  const button = e.target.closest('button[data-act="copy-key"]');
+  if (!button || button.disabled) return;
+  await copyAccountKey(button.dataset.key, button.dataset.keyId, button);
+});
 
 (async () => {
   try {

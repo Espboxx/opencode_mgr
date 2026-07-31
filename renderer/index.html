@@ -17,7 +17,9 @@
       <p id="status-bar" class="status-bar" hidden></p>
     </div>
     <div class="actions">
-      <button id="btn-add-protocol" type="button" class="primary" title="邮箱+密码，协议自动登录（purecalc，无 Chromium）">协议添加</button>
+      <button id="btn-add-protocol" type="button" class="primary" title="使用 Google 账号进行纯协议登录">Google 登录</button>
+      <button id="btn-add-github" type="button" class="github-action" title="粘贴 账号----密码----密钥 批量 GitHub 登录（自动 TOTP）">GitHub 登录</button>
+      <button id="btn-import-cookie" type="button" title="粘贴 opencode auth cookie 直接导入会话">导入 Cookie</button>
       <button id="btn-import-txt" type="button" title="从 测试账号.txt 批量协议登录">导入测试账号</button>
       <button id="btn-refresh-all" type="button">全部刷新</button>
     </div>
@@ -26,10 +28,11 @@
     <table>
       <thead>
         <tr>
-          <th>Email</th>
+          <th>账号</th>
           <th>备注</th>
           <th>状态</th>
           <th>余额</th>
+          <th title="status=available 的邀请奖励（未使用）">邀请奖励</th>
           <th>5h限额</th>
           <th>周限额</th>
           <th>月限额</th>

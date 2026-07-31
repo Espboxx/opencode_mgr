@@ -1,4 +1,6 @@
 node_modules/
+downloads/
+compact_log.txt
 accounts.json
 测试账号.txt
 .superpowers/sdd/

@@ -125,11 +125,23 @@ evaluate 实现：遍历 `Object.values(_$HY.r)`，取每个 `.v`，按上述特
     week:     { usedPercent: 13, resetInSec: 449302,  status: "ok" },
     month:    { usedPercent: 11, resetInSec: 2478840, status: "ok" }
   },
-  keys: [{ id, name, keyDisplay, key, timeUsed, email }]
+  keys: [{ id, name, keyDisplay, key, timeUsed, email }],
+  referral: {
+    code: string|null,
+    rewardAmount: number|null,     // 单笔奖励美分，$5=500
+    availableCount: number,        // status=available
+    availableAmount: number,       // 可用奖励合计（美分）
+    rewards: [{ id, source, status, email, amount, timeCreated, timeApplied }]
+  }
 }
 ```
 
-字段缺失 → null / []。UI 显示 usedPercent（"5%"）+ resetInSec 转成 "3h26m" 倒计时。
+字段缺失 → null / []。UI 显示 usedPercent（"5%"）+ resetInSec 转成 "3h26m" 倒计时；
+「邀请奖励」列只显示 `status=available` 的合计金额。
+
+使用奖励：`POST /_server` + `X-Server-Id=<go.referral.reward.apply hash>`，
+body 为 SolidStart seroval JSON（字符串参数数组，含 `l` 与 `f:31`），
+并带 `X-Single-Flight: true`。成功后返回 `{amount}`，抵扣的是 Go 用量而非余额。
 
 ## 登录可行性（实测 2026-07-13 更新）
 
@@ -153,6 +165,10 @@ POST auth.opencode.ai/google/callback  (id_token + state)
 ```
 
 ### BotGuard + 登录实现（2026-07-13）
+
+GitHub provider 的独立纯 HTTP 链、运行态参数和复现命令见
+[`github-login-reverse.md`](./github-login-reverse.md)。该路径解析 GitHub 动态表单，
+不使用 BotGuard 或 Chromium。
 
 #### 零浏览器路径（默认 `OPENCODE_LOGIN_MODE=zero`）
 

@@ -140,6 +140,16 @@ button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 
+button.github-action {
+  background: #24292f;
+  border-color: #24292f;
+  color: #fff;
+}
+
+button.github-action:hover:not(:disabled) {
+  background: #3a4047;
+}
+
 button.danger {
   color: var(--danger);
 }
@@ -148,6 +158,12 @@ button.ghost {
   background: transparent;
   border-color: transparent;
   color: var(--muted);
+}
+
+button.copy-success {
+  color: var(--online);
+  border-color: #a7f3d0;
+  background: #ecfdf5;
 }
 
 .table-wrap {
@@ -189,10 +205,59 @@ tr.warn-row { color: var(--warn); }
 tr.busy { color: var(--busy); }
 
 td.email {
+  min-width: 210px;
   max-width: 220px;
+}
+
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.account-email {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-login {
+  display: block;
+  margin: 3px 0 0 57px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-badge {
+  display: inline-flex;
+  flex: 0 0 50px;
+  align-items: center;
+  justify-content: center;
+  min-height: 19px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: #f3f4f6;
+  color: #374151;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.provider-badge.provider-github {
+  background: #24292f;
+  border-color: #24292f;
+  color: #fff;
+}
+
+.provider-badge.provider-cookie {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
 }
 
 td.note-cell {
@@ -237,6 +302,23 @@ td .warn {
   cursor: help;
 }
 
+.invite-available {
+  color: #0f766e;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+button.invite-action {
+  border-color: #99f6e4;
+  color: #0f766e;
+  background: #f0fdfa;
+}
+
+button.invite-action:hover:not(:disabled) {
+  background: #ccfbf1;
+  border-color: #5eead4;
+}
+
 .muted { color: var(--muted); font-weight: 400; }
 
 #key-panel { margin-top: 12px; }
@@ -271,6 +353,16 @@ td .warn {
   background: var(--header-bg);
   padding: 1px 4px;
   border-radius: 3px;
+}
+
+.key-list td:last-child,
+.key-list th:last-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.key-list td:last-child button {
+  padding: 4px 8px;
 }
 
 /* ── Modal (Electron has no window.prompt) ── */

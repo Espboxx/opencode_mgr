@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node --test test/**/*.test.js",
     "start": "electron .",
+    "login:github": "node scripts/login-github.mjs",
+    "probe:github": "node scripts/login-github.mjs --probe",
     "login:purecalc": "node scripts/login-purecalc.mjs",
     "login:protocol": "node scripts/login-protocol.mjs",
     "login:mint-accept": "node scripts/_mint_accept_once.mjs",

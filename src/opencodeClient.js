@@ -3,7 +3,15 @@
  * @param {Record<string,{v:any}>} hydr
  */
 export function parseResources(hydr) {
-  const out = { email:null, workspaces:[], goLimits:null, billing:null, keys:[], session:null };
+  const out = {
+    email: null,
+    workspaces: [],
+    goLimits: null,
+    billing: null,
+    keys: [],
+    session: null,
+    referral: null,
+  };
   for (const key of Object.keys(hydr)) {
     const entry = hydr[key];
     const v = entry && entry.v !== undefined ? entry.v : entry;
@@ -19,9 +27,47 @@ export function parseResources(hydr) {
       // lite!=null (空对象 {}) 表示有 Go 订阅；null 表示无订阅。
       if ('customerID' in v && 'balance' in v && 'lite' in v) { out.billing = v; continue; }
       if ('isAdmin' in v && 'isBeta' in v) { out.session = v; continue; }
+      if ('referralCode' in v && Array.isArray(v.rewards)) { out.referral = v; continue; }
     }
   }
   return out;
+}
+
+function mapReferral(raw) {
+  const rewards = Array.isArray(raw?.rewards)
+    ? raw.rewards.map((reward) => ({
+        id: reward.id ?? null,
+        source: reward.source ?? null,
+        status: reward.status ?? null,
+        email: reward.email ?? null,
+        amount: reward.amount ?? null,
+        timeCreated:
+          reward.timeCreated instanceof Date
+            ? reward.timeCreated.toISOString()
+            : reward.timeCreated ?? null,
+        timeApplied:
+          reward.timeApplied instanceof Date
+            ? reward.timeApplied.toISOString()
+            : reward.timeApplied ?? null,
+      }))
+    : [];
+  const available = rewards.filter((reward) => reward.status === 'available');
+  return {
+    code: raw?.referralCode ?? null,
+    rewardAmount: raw?.rewardAmount ?? null,
+    hasReferral:
+      raw?.hasReferral != null
+        ? Boolean(raw.hasReferral)
+        : raw?.hasActiveGo != null
+          ? Boolean(raw.hasActiveGo)
+          : null,
+    rewards,
+    availableCount: available.length,
+    availableAmount: available.reduce(
+      (sum, reward) => sum + (Number(reward.amount) || 0),
+      0
+    ),
+  };
 }
 
 export function mapDashboard(raw) {
@@ -42,6 +88,7 @@ export function mapDashboard(raw) {
       id: k.id ?? null, name: k.name ?? null, keyDisplay: k.keyDisplay ?? null,
       key: k.key ?? null, timeUsed: k.timeUsed ?? null, email: k.email ?? null,
     })),
+    referral: mapReferral(raw.referral),
   };
 }
 
@@ -144,6 +191,44 @@ function extractLimits(html) {
   return { fiveHour: parse(blockM[1]), week: parse(blockM[2]), month: parse(blockM[3]) };
 }
 
+/**
+ * 从 /go SSR HTML 提取 go.referral.get 邀请奖励。
+ * amount 单位与 billing.balance 一致（美分）。
+ * status: available | applied | pending
+ */
+export function extractReferral(html) {
+  const text = String(html || '');
+  const codeM = text.match(/referralCode:"([^"]*)"/);
+  const amountM = text.match(/rewardAmount:(\d+)/);
+  const hasM = text.match(/hasReferral:(!0|!1|true|false)/);
+  const rewards = [];
+  const rewardRe =
+    /\{id:"([^"]+)",source:"(inviter|invitee)",status:"(available|applied|pending)",email:"([^"]*)",amount:(\d+),timeCreated:(?:\$R\[\d+\]=)?new Date\("([^"]+)"\),timeApplied:(null|(?:\$R\[\d+\]=)?new Date\("([^"]+)"\))\}/g;
+  let match;
+  while ((match = rewardRe.exec(text)) !== null) {
+    rewards.push({
+      id: match[1],
+      source: match[2],
+      status: match[3],
+      email: match[4],
+      amount: Number(match[5]),
+      timeCreated: match[6],
+      timeApplied: match[7] === 'null' ? null : match[8] || null,
+    });
+  }
+  return mapReferral({
+    referralCode: codeM?.[1] ?? null,
+    rewardAmount: amountM ? Number(amountM[1]) : null,
+    hasReferral:
+      hasM?.[1] === '!0' || hasM?.[1] === 'true'
+        ? true
+        : hasM?.[1] === '!1' || hasM?.[1] === 'false'
+          ? false
+          : null,
+    rewards,
+  });
+}
+
 function extractDashboardRaw(goHtml, keysHtml) {
   const emailM = goHtml.match(/\$R\[\d+\]\([^,]+,"([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})"/i);
   const balanceM = goHtml.match(/balance:(\d+)/);
@@ -163,6 +248,7 @@ function extractDashboardRaw(goHtml, keysHtml) {
     subscribed: lite != null,
     limits: extractLimits(goHtml),
     keys,
+    referral: extractReferral(goHtml),
   };
 }
 
@@ -199,4 +285,175 @@ export async function getWorkspaceIdHttp(authCookie, opts = {}) {
   });
   const m = r.url.match(/\/workspace\/([^/?#]+)/);
   return m ? m[1] : null;
+}
+
+/**
+ * SolidStart seroval JSON 编码（字符串参数数组）。
+ * 实抓浏览器：数组节点需含 l=length，features f=31。
+ */
+export function encodeSolidServerArgs(args) {
+  const list = Array.from(args || [], (value) => String(value));
+  return {
+    t: {
+      t: 9,
+      i: 0,
+      l: list.length,
+      a: list.map((s) => ({ t: 1, s })),
+      o: 0,
+    },
+    f: 31,
+    m: [],
+  };
+}
+
+/** go.referral.reward.apply 的 SolidStart hash；部署变更时会自动从 /go 资源重探。 */
+let cachedReferralApplyServerId =
+  'f386778c1b78eade3e6acff87c9284e02fcd86826463c080526143c4fe8fff23';
+
+export function getCachedReferralApplyServerId() {
+  return cachedReferralApplyServerId;
+}
+
+export async function resolveReferralApplyServerId(
+  authCookie,
+  workspaceId,
+  opts = {}
+) {
+  if (cachedReferralApplyServerId && !opts.force) {
+    return cachedReferralApplyServerId;
+  }
+  const goR = await fetch(`https://opencode.ai/workspace/${workspaceId}/go`, {
+    headers: {
+      cookie: cookieHeader(authCookie),
+      'user-agent': UA,
+      accept: 'text/html',
+    },
+    signal: opts.signal,
+  });
+  if (!goR.ok) throw new Error(`HTTP ${goR.status} on /go（解析 apply id）`);
+  const html = await goR.text();
+  const assets = [
+    ...new Set(
+      [...html.matchAll(/\/_build\/assets\/[^"' )]+/g)].map((m) => m[0])
+    ),
+  ].filter((path) => path.endsWith('.js'));
+  for (const path of assets) {
+    const text = await (
+      await fetch(`https://opencode.ai${path}`, { signal: opts.signal })
+    ).text();
+    const m = text.match(
+      /createServerReference\("([a-f0-9]{64})"\)[\s\S]{0,120}?go\.referral\.reward\.apply/
+    );
+    if (m) {
+      cachedReferralApplyServerId = m[1];
+      return cachedReferralApplyServerId;
+    }
+  }
+  throw new Error('未能从 /go 资源解析 go.referral.reward.apply');
+}
+
+/**
+ * 使用一笔可用邀请奖励（抵扣 Go 用量，不是充余额）。
+ * @returns {Promise<{amount:number|null, referralId:string}>}
+ */
+export async function applyReferralRewardHttp(
+  authCookie,
+  workspaceId,
+  referralId,
+  opts = {}
+) {
+  if (!workspaceId) throw new Error('applyReferralRewardHttp 需 workspaceId');
+  if (!referralId) throw new Error('applyReferralRewardHttp 需 referralId');
+
+  const tryApply = async (serverId) => {
+    const res = await fetch('https://opencode.ai/_server', {
+      method: 'POST',
+      headers: {
+        cookie: cookieHeader(authCookie),
+        'user-agent': UA,
+        origin: 'https://opencode.ai',
+        referer: `https://opencode.ai/workspace/${workspaceId}/go`,
+        accept: '*/*',
+        'content-type': 'application/json',
+        'x-server-id': serverId,
+        'x-server-instance': `server-fn:mgr-${Date.now().toString(36)}`,
+        'x-single-flight': 'true',
+      },
+      body: JSON.stringify(
+        encodeSolidServerArgs([workspaceId, referralId])
+      ),
+      signal: opts.signal,
+      redirect: 'manual',
+    });
+    const text = await res.text();
+    const err = res.headers.get('x-error');
+    return { res, text, err };
+  };
+
+  let serverId =
+    opts.serverId ||
+    (await resolveReferralApplyServerId(authCookie, workspaceId, opts));
+  let result = await tryApply(serverId);
+  if (
+    result.res.status === 404 ||
+    /Server function not found/i.test(result.text || '')
+  ) {
+    serverId = await resolveReferralApplyServerId(authCookie, workspaceId, {
+      ...opts,
+      force: true,
+    });
+    result = await tryApply(serverId);
+  }
+
+  if (result.err) {
+    throw new Error(`使用邀请奖励失败：${result.err}`);
+  }
+  if (!result.res.ok && result.res.status !== 200) {
+    throw new Error(`使用邀请奖励失败：HTTP ${result.res.status}`);
+  }
+  const amountM = result.text.match(/amount:(\d+)/);
+  const revalidate = result.res.headers.get('x-revalidate') || '';
+  if (!amountM && !/go\.referral/.test(revalidate)) {
+    throw new Error(
+      `使用邀请奖励未确认成功：${result.text.slice(0, 180) || `HTTP ${result.res.status}`}`
+    );
+  }
+  return {
+    amount: amountM ? Number(amountM[1]) : null,
+    referralId,
+  };
+}
+
+/**
+ * 使用账号下全部 available 邀请奖励。
+ * @returns {Promise<{applied:number, totalAmount:number, results:object[]}>}
+ */
+export async function applyAvailableReferralRewardsHttp(
+  authCookie,
+  workspaceId,
+  opts = {}
+) {
+  const dashboard =
+    opts.dashboard ||
+    (await fetchDashboardHttp(authCookie, workspaceId, opts));
+  const available = (dashboard.referral?.rewards || []).filter(
+    (reward) => reward.status === 'available' && reward.id
+  );
+  const results = [];
+  let totalAmount = 0;
+  for (const reward of available) {
+    const applied = await applyReferralRewardHttp(
+      authCookie,
+      workspaceId,
+      reward.id,
+      opts
+    );
+    totalAmount += Number(applied.amount || reward.amount || 0);
+    results.push(applied);
+  }
+  return {
+    applied: results.length,
+    totalAmount,
+    results,
+  };
 }

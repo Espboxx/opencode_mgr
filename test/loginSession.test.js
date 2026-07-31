@@ -144,23 +144,30 @@ test('force login bypasses cached validation', async () => {
   assert.equal(validateCalls, 0);
 });
 
-test('Electron routes quick login through session-first and keeps explicit force route', () => {
+test('Electron routes re-login as force protocol and can open account browser', () => {
   const main = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const renderer = readFileSync(
     new URL('../renderer/app.js', import.meta.url),
+    'utf8'
+  );
+  const preload = readFileSync(
+    new URL('../src/preload.js', import.meta.url),
     'utf8'
   );
 
   assert.ok(main.includes("from './loginSession.js'"));
   assert.match(
     main,
-    /ipcMain\.handle\('login-one'[\s\S]{0,180}doLoginOne\(r, \{ force: false \}\)/
+    /ipcMain\.handle\('login-one'[\s\S]{0,180}doLoginOne\(r, \{ force: true \}\)/
   );
   assert.match(
     main,
     /ipcMain\.handle\('login-protocol'[\s\S]{0,500}doLoginOne\(r, \{ force: true \}\)/
   );
-  assert.ok(main.includes('existing.password === account.password'));
-  assert.ok(main.includes('force: Boolean(existing && !samePassword)'));
-  assert.ok(renderer.includes('快速登录'));
+  assert.ok(main.includes("open-account-browser"));
+  assert.ok(main.includes('session.fromPartition'));
+  assert.ok(preload.includes('openAccountBrowser'));
+  assert.ok(renderer.includes('重新登录'));
+  assert.ok(renderer.includes("data-act=\"open-browser\""));
+  assert.ok(!renderer.includes('快速登录'));
 });

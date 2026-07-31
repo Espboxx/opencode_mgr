@@ -1,21 +1,23 @@
 /**
- * 协议化 Google → OpenAuth → opencode auth cookie 登录。
+ * 协议化 provider → OpenAuth → opencode auth cookie 登录。
  *
  * 链路：
  *   auth.opencode.ai/authorize
  *   → /google/authorize → accounts.google.com OAuth (id_token form_post)
  *   → batchexecute MI613e (email) + B4hajb (password)
  *
- * 模式（OPENCODE_LOGIN_MODE）：
+ * Google 模式（OPENCODE_LOGIN_MODE）：
  *   purecalc — jsdom + in-VM chrome-band afterR52 + undici（默认；无 Chromium）
  *   zero     — jsdom+env.js 铸 token，compact residual（无 Chromium）
  *
  * Chromium mint / pure 模式 / 整页浏览器登录已移除。
+ * GitHub provider 使用动态 HTML 表单 + OAuth Web Flow，全程纯 HTTP。
  *
  * 代理：HTTPS_PROXY / HTTP_PROXY / OPENCODE_PROXY，默认 127.0.0.1:7897。
  */
 
 import { loginAccountZeroBrowser } from './protocolLoginZero.js';
+import { loginAccountGithub } from './protocolLoginGithub.js';
 
 export class LoginError extends Error {
   constructor(message) {
@@ -32,10 +34,30 @@ export class LoginError extends Error {
  *   timeoutMs?: number,
  *   proxy?: string | null,
  *   mode?: 'purecalc' | 'zero' | 'zero-browser',
+ *   provider?: 'google' | 'github',
  *   onProgress?: (p: object) => void,
  * }} [opts]
  */
 export async function loginAccountProtocol(account, opts = {}) {
+  const requestedProvider = String(
+    opts.provider ||
+      account?.provider ||
+      (String(opts.mode || '').toLowerCase() === 'github' ? 'github' : '') ||
+      process.env.OPENCODE_LOGIN_PROVIDER ||
+      'google'
+  ).toLowerCase();
+
+  if (requestedProvider === 'github' || requestedProvider === 'gh') {
+    const githubLogin = account?.login || account?.username || account?.email;
+    if (!githubLogin || !account?.password) {
+      throw new LoginError('GitHub 纯协议登录需要 login/email 与 password');
+    }
+    return loginAccountGithub(account, opts);
+  }
+  if (requestedProvider !== 'google') {
+    throw new LoginError(`不支持的登录 provider "${requestedProvider}"`);
+  }
+
   if (!account?.email || !account?.password) {
     throw new LoginError('协议登录需要 email 与 password');
   }
@@ -80,12 +102,13 @@ export async function loginAccountProtocol(account, opts = {}) {
  * @param {object} [opts]
  */
 export async function loginAccount(account, opts = {}) {
-  if (!account?.email || !account?.password) {
-    throw new LoginError(
-      '协议登录需要 email 与 password（Chromium / 手动浏览器登录已移除）'
-    );
-  }
   return loginAccountProtocol(account, opts);
 }
 
 export { loginAccountZeroBrowser };
+export {
+  GithubLoginError,
+  generateTotp,
+  loginAccountGithub,
+  probeGithubProvider,
+} from './protocolLoginGithub.js';

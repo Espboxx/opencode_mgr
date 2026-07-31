@@ -93,4 +93,94 @@ test('mapDashboard 无订阅账号 subscribed=false', () => {
   assert.equal(d.subscribed, false);
   assert.equal(d.balance, 0);
   assert.equal(d.limits.fiveHour, null);
+  assert.equal(d.referral.availableCount, 0);
+});
+
+test('extractReferral 解析可用/已用邀请奖励', async () => {
+  const { extractReferral } = await import('../src/opencodeClient.js');
+  const html = `
+    $R[28]($R[14],$R[39]={referralCode:"R90EZ2QM9J",hasReferral:!0,rewardAmount:500,rewards:$R[40]=[
+      $R[41]={id:"ref_01A",source:"inviter",status:"applied",email:"a@x.com",amount:500,timeCreated:$R[42]=new Date("2026-07-24T09:34:07.000Z"),timeApplied:$R[43]=new Date("2026-07-24T09:34:14.000Z")},
+      $R[44]={id:"ref_01B",source:"invitee",status:"available",email:"b@x.com",amount:500,timeCreated:$R[45]=new Date("2026-07-24T09:30:07.000Z"),timeApplied:null}
+    ]});
+  `;
+  const referral = extractReferral(html);
+  assert.equal(referral.code, 'R90EZ2QM9J');
+  assert.equal(referral.rewardAmount, 500);
+  assert.equal(referral.hasReferral, true);
+  assert.equal(referral.rewards.length, 2);
+  assert.equal(referral.availableCount, 1);
+  assert.equal(referral.availableAmount, 500);
+  assert.equal(referral.rewards[1].status, 'available');
+  assert.equal(referral.rewards[1].email, 'b@x.com');
+  assert.equal(referral.rewards[0].timeApplied, '2026-07-24T09:34:14.000Z');
+});
+
+test('extractReferral 空 rewards 返回 available=0', async () => {
+  const { extractReferral } = await import('../src/opencodeClient.js');
+  const referral = extractReferral(
+    '{referralCode:"C7K2DXAEDV",hasReferral:!1,rewardAmount:500,rewards:$R[39]=[]}'
+  );
+  assert.equal(referral.code, 'C7K2DXAEDV');
+  assert.equal(referral.hasReferral, false);
+  assert.equal(referral.availableCount, 0);
+  assert.equal(referral.availableAmount, 0);
+  assert.deepEqual(referral.rewards, []);
+});
+
+test('parseResources 识别 referral 资源', () => {
+  const hydr = {
+    r: res({
+      referralCode: 'ABC',
+      hasReferral: true,
+      rewardAmount: 500,
+      rewards: [
+        {
+          id: 'ref_1',
+          source: 'invitee',
+          status: 'available',
+          email: 'x@y.z',
+          amount: 500,
+          timeCreated: '2026-07-24T00:00:00.000Z',
+          timeApplied: null,
+        },
+      ],
+    }),
+  };
+  const r = parseResources(hydr);
+  assert.equal(r.referral.referralCode, 'ABC');
+  const d = mapDashboard(r);
+  assert.equal(d.referral.availableCount, 1);
+  assert.equal(d.referral.availableAmount, 500);
+});
+
+test('encodeSolidServerArgs 编码字符串参数数组', async () => {
+  const { encodeSolidServerArgs } = await import('../src/opencodeClient.js');
+  assert.deepEqual(encodeSolidServerArgs(['wrk_1', 'ref_1']), {
+    t: {
+      t: 9,
+      i: 0,
+      l: 2,
+      a: [
+        { t: 1, s: 'wrk_1' },
+        { t: 1, s: 'ref_1' },
+      ],
+      o: 0,
+    },
+    f: 31,
+    m: [],
+  });
+});
+
+test('GUI shows invite reward column and apply action', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync(new URL('../renderer/index.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../renderer/app.js', import.meta.url), 'utf8');
+  const preload = readFileSync(new URL('../src/preload.js', import.meta.url), 'utf8');
+  assert.match(html, /邀请奖励/);
+  assert.ok(app.includes('fmtInviteReward'));
+  assert.ok(app.includes("data-act=\"apply-invite\""));
+  assert.ok(app.includes('applyInviteRewards'));
+  assert.ok(preload.includes('applyInviteRewards'));
+  assert.ok(preload.includes('apply-invite-rewards'));
 });

@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadSessions, saveSessions, isExpired, toPublicRecord, newRecordId } from '../src/sessionStore.js';
+import {
+  getCopyableKey,
+  inferAuthCookieExpiresAt,
+  isExpired,
+  loadSessions,
+  newRecordId,
+  parseAuthCookieInput,
+  saveSessions,
+  toPublicRecord,
+} from '../src/sessionStore.js';
 
 function tmpFile() {
   const dir = mkdtempSync(join(tmpdir(), 'sess-'));
@@ -53,7 +62,12 @@ test('isExpired null/undefined 视为过期', () => {
 test('toPublicRecord 剥离 password / session / 完整 key', () => {
   const pub = toPublicRecord({
     email: 'a@b.c',
+    login: 'octocat',
+    provider: 'github',
     password: 'secret',
+    totpSecret: 'BASE32-DO-NOT-LEAK',
+    emailPassword: 'mailbox-secret',
+    otp: '123456',
     note: '备注',
     status: '在线',
     session: { authCookie: 'cookie-value', expiresAt: 999 },
@@ -64,7 +78,12 @@ test('toPublicRecord 剥离 password / session / 完整 key', () => {
     },
   });
   assert.equal(pub.password, undefined);
+  assert.equal(pub.totpSecret, undefined);
+  assert.equal(pub.emailPassword, undefined);
+  assert.equal(pub.otp, undefined);
   assert.equal(pub.session, undefined);
+  assert.equal(pub.provider, 'github');
+  assert.equal(pub.login, 'octocat');
   assert.equal(pub.hasSession, true);
   assert.equal(pub.sessionExpiresAt, 999);
   assert.equal(pub.note, '备注');
@@ -77,6 +96,41 @@ test('toPublicRecord 无 session 时 hasSession=false', () => {
   const pub = toPublicRecord({ email: 'x@y.z', status: '失败' });
   assert.equal(pub.hasSession, false);
   assert.equal(pub.sessionExpiresAt, undefined);
+  assert.equal(pub.provider, 'google');
+});
+
+test('getCopyableKey 默认选择 Default API Key，也可按 id 精确选择', () => {
+  const record = {
+    dashboard: {
+      keys: [
+        { id: 'key_custom', name: 'Custom', key: 'sk-custom' },
+        { id: 'key_default', name: 'Default API Key', key: 'sk-default' },
+      ],
+    },
+  };
+  assert.equal(getCopyableKey(record).key, 'sk-default');
+  assert.equal(getCopyableKey(record, 'key_custom').key, 'sk-custom');
+});
+
+test('getCopyableKey 拒绝不存在或没有完整值的 key', () => {
+  assert.throws(() => getCopyableKey(null), /账号不存在/);
+  assert.throws(() => getCopyableKey({ dashboard: { keys: [] } }), /没有可复制/);
+  assert.throws(
+    () =>
+      getCopyableKey(
+        { dashboard: { keys: [{ id: 'key_1', keyDisplay: 'sk-…' }] } },
+        'key_1'
+      ),
+    /完整 API Key 不可用/
+  );
+  assert.throws(
+    () =>
+      getCopyableKey(
+        { dashboard: { keys: [{ id: 'key_1', key: 'sk-one' }] } },
+        'key_missing'
+      ),
+    /API Key 不存在/
+  );
 });
 
 test('loadSessions 为旧记录补齐 id 并写回', () => {
@@ -97,4 +151,41 @@ test('newRecordId 唯一前缀', () => {
   const b = newRecordId();
   assert.ok(a.startsWith('acc_'));
   assert.notEqual(a, b);
+});
+
+const SAMPLE_AUTH =
+  'Fe26.2**852ad43e5dbe6ab15475dc5de39b58db1a760f68c613b26c67dfad9bd31e2f8d*dypAoOshwLHOgFsBfliGgg*FWk7CjPd23NYqMwcoH257VvvHrctJpIeOyEXqBTUhhnQh2Er9VJJvZhPVK49hoaAHXB5ixWZcy2vRJe31jwafrpesR2TR2e9gwW7Ye--SvjYFtIRazi7RFNf9k1WEeJ52A3lwWt58ZYRcuXClK11gXJpB8lXq1iy_HQVl2VONKdwn2pvlYgGJX4JqR7MKfMSDBR-AU-uolZbHPZ9q2nVzb_9G3grp4RuyXnCWIjLZEJnGy-ZxUc0_c3aBEp6U-vH28kx3JavoxADiunRui26My_3rg6-0jYn_t_QsTDSyMq8KZZ2CoPy4KMRwlm_tJHLQdXQRSI_7PpSU7oGeWim32svZkmN730AdcToFkuBfmA*1815917133947*05cf0d550afd0e45284bcd0e9875629161ec6b55ed46f7f23de88528bbe8f9c1*3AJVlxo1rSXFFIcL1qEBJ1lQSNDFO5UfDVdCGTFM-1E';
+
+test('parseAuthCookieInput 纯值', () => {
+  assert.equal(parseAuthCookieInput(SAMPLE_AUTH), SAMPLE_AUTH);
+});
+
+test('parseAuthCookieInput 从 Cookie 头提取 auth=', () => {
+  const raw = `Cookie: oc_locale=zh; auth=${SAMPLE_AUTH}; path=/`;
+  assert.equal(parseAuthCookieInput(raw), SAMPLE_AUTH);
+});
+
+test('parseAuthCookieInput 多 cookie 串', () => {
+  const raw = `oc_locale=zh; auth=${SAMPLE_AUTH}; other=1`;
+  assert.equal(parseAuthCookieInput(raw), SAMPLE_AUTH);
+});
+
+test('parseAuthCookieInput 空/无效抛错', () => {
+  assert.throws(() => parseAuthCookieInput(''), /请粘贴 cookie/);
+  assert.throws(() => parseAuthCookieInput('oc_locale=zh; foo=bar'), /未找到 auth/);
+  assert.throws(() => parseAuthCookieInput('short'), /过短/);
+});
+
+test('inferAuthCookieExpiresAt 从 Fe26 时间戳段读取', () => {
+  const exp = inferAuthCookieExpiresAt(SAMPLE_AUTH, { now: 1e12 });
+  assert.equal(exp, 1815917133947);
+});
+
+test('inferAuthCookieExpiresAt 无时间戳时用 defaultTtl', () => {
+  const now = 1_700_000_000_000;
+  const exp = inferAuthCookieExpiresAt('plain-token-without-ts-xxxx', {
+    now,
+    defaultTtlMs: 1000,
+  });
+  assert.equal(exp, now + 1000);
 });

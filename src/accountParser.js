@@ -10,6 +10,10 @@
  *      Pass: password
  *    空行分隔块
  *
+ * GitHub 批量卡密请用 parseGithubAccountLines：
+ *   login----password----totpSecret
+ *   email----password----emailPassword
+ *
  * @param {string} text
  * @returns {Array<{email: string, password: string}>}
  */
@@ -76,6 +80,80 @@ export function parseAccountLines(text) {
     if (seen.has(key)) continue;
     seen.add(key);
     accounts.push({ email, password });
+  }
+  return accounts;
+}
+
+/**
+ * 去掉卡密列表常见前缀，例如：
+ *   `1. 卡密：user----pass----secret`
+ *   `卡密: user----pass----secret`
+ * @param {string} line
+ * @returns {string}
+ */
+export function stripGithubCardPrefix(line) {
+  return String(line || '')
+    .trim()
+    .replace(/^(?:\d+[\.\)、]\s*)?(?:卡密\s*[:：]\s*)?/u, '')
+    .trim();
+}
+
+/**
+ * 判断第三段是 TOTP Base32 密钥还是邮箱密码。
+ * Base32 仅含 A-Z / 2-7，常见 authenticator secret 至少 8 位。
+ * @param {string} raw
+ * @returns {{ totpSecret?: string, emailPassword?: string }}
+ */
+export function classifyGithubThirdField(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return {};
+  const cleaned = value.replace(/[\s\-]/g, '');
+  if (/^[A-Za-z2-7]{8,}$/.test(cleaned)) {
+    return { totpSecret: cleaned.toUpperCase() };
+  }
+  return { emailPassword: value };
+}
+
+/**
+ * 解析 GitHub 批量卡密行：
+ *   login----password----totpSecret     （2FA 密钥，Base32）
+ *   email----password----emailPassword  （邮箱登录，第三段为邮箱密码）
+ *   login----password
+ *
+ * 兼容「卡密列表」编号前缀。第三段按 Base32 形态分流：
+ * 合法 Base32 → totpSecret；否则 → emailPassword。
+ *
+ * @param {string} text
+ * @returns {Array<{login: string, email: string, password: string, totpSecret?: string, emailPassword?: string}>}
+ */
+export function parseGithubAccountLines(text) {
+  if (!text) return [];
+  const accounts = [];
+  const seen = new Set();
+  for (const raw of String(text).split(/\r?\n/)) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    // 跳过说明行（无 ---- 分隔）
+    if (!/----/.test(line)) continue;
+    line = stripGithubCardPrefix(line);
+    if (!line || !/----/.test(line)) continue;
+
+    const parts = line.split(/----+/).map((p) => p.trim());
+    const login = parts[0] || '';
+    const password = parts[1] || '';
+    const third = parts.slice(2).join('----').trim();
+    if (!login || !password) continue;
+
+    const key = login.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    accounts.push({
+      login,
+      email: login,
+      password,
+      ...classifyGithubThirdField(third),
+    });
   }
   return accounts;
 }
