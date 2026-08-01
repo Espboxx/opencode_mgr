@@ -2,6 +2,7 @@ node_modules/
 downloads/
 compact_log.txt
 accounts.json
+tmp/
 测试账号.txt
 .superpowers/sdd/
 research/*

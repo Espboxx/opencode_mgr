@@ -75,6 +75,19 @@ function twoFactorHtml() {
     </form>`;
 }
 
+function verifiedDeviceHtml() {
+  return `<!doctype html><title>Device verification</title>
+    <form action="https://github.com/sessions/verified-device" method="post">
+      <input type="hidden" name="authenticity_token" value="csrf-device-321">
+      <input type="text" name="otp" autocomplete="one-time-code">
+      <button type="submit">Verify</button>
+    </form>
+    <form action="https://github.com/sessions/verified-device/resend" method="post">
+      <input type="hidden" name="authenticity_token" value="csrf-resend">
+      <button type="submit">Re-send</button>
+    </form>`;
+}
+
 function authorizedRedirectHtml() {
   const callback =
     'https://auth.opencode.ai/github/callback?code=github-code&amp;state=provider-state';
@@ -90,6 +103,7 @@ function authorizedRedirectHtml() {
 function makeRequest({
   invalidCredentials = false,
   twoFactor = false,
+  verifiedDevice = false,
   alreadyAuthorized = false,
 } = {}) {
   const calls = [];
@@ -124,12 +138,43 @@ function makeRequest({
         return htmlResponse(loginHtml('Incorrect username or password.'));
       }
       jar.setRaw('logged_in=yes; Path=/', 'github.com');
+      if (verifiedDevice) {
+        return redirect('https://github.com/sessions/verified-device');
+      }
       return redirect(
         twoFactor ? 'https://github.com/sessions/two-factor/app' : OAUTH_URL
       );
     }
 
-    if (twoFactor) {
+    if (verifiedDevice) {
+      if (step === 6) return htmlResponse(verifiedDeviceHtml());
+      if (step === 7) {
+        // First POST is resend (fresh verification email).
+        assert.equal(url, 'https://github.com/sessions/verified-device/resend');
+        assert.equal(method, 'POST');
+        return htmlResponse(verifiedDeviceHtml());
+      }
+      if (step === 8) {
+        assert.equal(url, 'https://github.com/sessions/verified-device');
+        assert.equal(method, 'POST');
+        return redirect(OAUTH_URL);
+      }
+      if (step === 9) return htmlResponse(consentHtml());
+      if (step === 10) {
+        assert.equal(url, 'https://github.com/login/oauth/authorize');
+        assert.equal(method, 'POST');
+        return redirect(
+          'https://auth.opencode.ai/github/callback?code=github-code&state=provider-state'
+        );
+      }
+      if (step === 11) {
+        return redirect('https://opencode.ai/auth/callback?code=opencode-code');
+      }
+      if (step === 12) {
+        jar.setRaw('auth=Fe26.2**github-result; Path=/', 'opencode.ai');
+        return htmlResponse('<title>OpenCode</title>');
+      }
+    } else if (twoFactor) {
       if (step === 6) return htmlResponse(twoFactorHtml());
       if (step === 7) {
         assert.equal(url, 'https://github.com/sessions/two-factor/app');
@@ -229,6 +274,37 @@ test('loginAccountGithub replays dynamic login and consent forms to final auth c
   assert.equal(consentBody.get('authorize'), '1');
   assert.equal(consentBody.has('cancel'), false);
   assert.doesNotMatch(JSON.stringify(result.meta), /correct horse|csrf|github-code/);
+});
+
+test('loginAccountGithub submits Outlook email OTP on verified-device', async () => {
+  let emailFetches = 0;
+  const { request, calls } = makeRequest({ verifiedDevice: true });
+  const result = await loginAccountGithub(
+    {
+      login: 'user@outlook.com',
+      email: 'user@outlook.com',
+      password: 'secret',
+      emailPassword: 'mailbox',
+    },
+    {
+      request,
+      resendDeviceEmail: true,
+      fetchEmailOtp: async ({ url }) => {
+        emailFetches += 1;
+        assert.match(url, /verified-device/);
+        return '112233';
+      },
+    }
+  );
+  assert.equal(emailFetches, 1);
+  assert.equal(result.authCookie, 'Fe26.2**github-result');
+  assert.equal(result.meta.twoFactor, true);
+  const devicePost = calls.find(
+    (call) =>
+      call.url === 'https://github.com/sessions/verified-device' &&
+      call.method === 'POST'
+  );
+  assert.equal(new URLSearchParams(devicePost.body).get('otp'), '112233');
 });
 
 test('loginAccountGithub computes and submits TOTP without exposing it in metadata', async () => {

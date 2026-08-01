@@ -89,8 +89,12 @@ GUI「GitHub 登录」支持粘贴批量卡密（一行一个），格式：
 todd@outlook.com----ghpass----emailpass
 ```
 
-第三段按形态分流：合法 Base32 → TOTP 密钥；否则视为邮箱密码（无 2FA 邮箱登录）。
-遇到 2FA 时用 TOTP 密钥本地算验证码（等同打开 https://2fa.show/ 输入密钥），无需手工抄验证码。
+第三段按形态分流：合法 Base32 → TOTP 密钥；否则视为邮箱密码（Outlook/Hotmail）。
+
+- Authenticator 2FA：用 TOTP 密钥本地算验证码（等同 https://2fa.show/）。
+- 设备邮箱验证（`/sessions/verified-device`）：用第三段邮箱密码自动取码。
+  实现：undici 登录 Outlook 拿 MSAAUTH → Electron 分区注入 cookie → 打开 OWA 收件箱抓 `Verification code`。
+  限制：Microsoft 已禁用 IMAP 基本认证；若 Outlook 进入 `Abuse` 风控页则无法读信；连续输错验证码可能导致 GitHub 暂时拒绝密码。
 
 已授权过的应用不会再出 consent 表单；GitHub 会返回
 `OAuth application authorized` 的 meta refresh / 手动跳转页，协议登录会解析并跟进

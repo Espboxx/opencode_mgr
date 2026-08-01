@@ -324,12 +324,19 @@ async function ensureSession(record, opts = {}) {
       password: record.password,
       provider,
       totpSecret: provider === 'github' ? record.totpSecret : undefined,
+      emailPassword:
+        provider === 'github' ? record.emailPassword : undefined,
     },
     {
       mode,
       provider,
       otp: opts.otp,
       totpSecret: provider === 'github' ? record.totpSecret : undefined,
+      emailPassword:
+        provider === 'github' ? record.emailPassword : undefined,
+      showEmailBrowser:
+        process.env.OPENCODE_SHOW_EMAIL_BROWSER === '1' ||
+        process.env.OPENCODE_SHOW_EMAIL_BROWSER === 'true',
       mintTlTries: Number(process.env.OPENCODE_MINT_TL_TRIES || 4),
       mintParallel: Number(process.env.OPENCODE_MINT_PARALLEL || 1),
       onProgress: (p) => {
@@ -352,6 +359,8 @@ async function ensureSession(record, opts = {}) {
           pushStatus(`GitHub 验证账号 · ${login}`);
         } else if (p?.phase === 'github-two-factor') {
           pushStatus(`GitHub 二次验证 · ${login}`);
+        } else if (p?.phase === 'github-email-otp') {
+          pushStatus(`Outlook 读取 GitHub 验证码 · ${login}`);
         } else if (p?.phase === 'github-consent') {
           pushStatus(`GitHub 授权 OpenCode · ${login}`);
         } else if (p?.phase === 'opencode-callback') {

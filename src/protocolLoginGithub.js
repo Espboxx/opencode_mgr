@@ -13,6 +13,7 @@ import {
   ensureNetworkDispatcher,
   jarFetch,
 } from './httpJar.js';
+import { fetchGithubDeviceCodeFromOutlook } from './githubEmailOtp.js';
 
 export const GITHUB_OPENAUTH = {
   authorizeBase:
@@ -421,6 +422,37 @@ async function startProvider(ctx, opts = {}) {
   return { authorizeUrl, oauthUrl };
 }
 
+function isVerifiedDeviceUrl(url) {
+  try {
+    return /\/sessions\/verified-device(?:\/|$)/i.test(new URL(url).pathname);
+  } catch {
+    return /verified-device/i.test(String(url || ''));
+  }
+}
+
+async function resolveEmailDeviceCode(account, opts, url) {
+  if (typeof opts.fetchEmailOtp === 'function') {
+    return opts.fetchEmailOtp({
+      provider: 'github',
+      url: publicUrl(url),
+      email: account.email || account.login,
+      emailPassword: account.emailPassword,
+    });
+  }
+  const email = String(account.email || account.login || '').trim();
+  const emailPassword = String(account.emailPassword || '').trim();
+  if (!email || !emailPassword) return null;
+  opts.onProgress?.({ phase: 'github-email-otp' });
+  return fetchGithubDeviceCodeFromOutlook({
+    email,
+    password: emailPassword,
+    timeoutMs: opts.emailOtpTimeoutMs,
+    show: Boolean(opts.showEmailBrowser),
+    BrowserWindow: opts.BrowserWindow,
+    session: opts.session,
+  });
+}
+
 async function resolveTwoFactorCode(account, opts, url) {
   let code = opts.otp ?? account.otp ?? process.env.GITHUB_OTP;
   const secret =
@@ -430,13 +462,32 @@ async function resolveTwoFactorCode(account, opts, url) {
       timeMs: typeof opts.now === 'function' ? opts.now() : opts.now ?? Date.now(),
     });
   }
+  if (
+    !code &&
+    (account.emailPassword || typeof opts.fetchEmailOtp === 'function') &&
+    (isVerifiedDeviceUrl(url) || opts.preferEmailOtp)
+  ) {
+    try {
+      code = await resolveEmailDeviceCode(account, opts, url);
+    } catch (e) {
+      throw new GithubLoginError(
+        e?.message || '从邮箱读取 GitHub 设备验证码失败',
+        {
+          kind: e?.kind || 'two-factor',
+          url: publicUrl(url),
+        }
+      );
+    }
+  }
   if (!code && typeof opts.onTwoFactor === 'function') {
     code = await opts.onTwoFactor({ provider: 'github', url: publicUrl(url) });
   }
   code = String(code || '').trim().replace(/\s+/g, '');
   if (!code) {
     throw new GithubLoginError(
-      'GitHub 需要二次验证；请提供 otp、totpSecret 或 onTwoFactor',
+      isVerifiedDeviceUrl(url)
+        ? 'GitHub 需要邮箱设备验证；请提供 emailPassword（Outlook）或 otp'
+        : 'GitHub 需要二次验证；请提供 otp、totpSecret、emailPassword 或 onTwoFactor',
       { kind: 'two-factor', url: publicUrl(url) }
     );
   }
@@ -507,8 +558,8 @@ export async function probeGithubProvider(opts = {}) {
 /**
  * Login with a GitHub username/email and password, then complete OpenAuth.
  *
- * @param {{login?:string,username?:string,email?:string,password:string,otp?:string,totpSecret?:string}} account
- * @param {{otp?:string,totpSecret?:string,onTwoFactor?:(info:object)=>Promise<string>|string,onProgress?:(info:object)=>void,request?:Function,jar?:CookieJar,proxy?:string|null,maxSteps?:number}} opts
+ * @param {{login?:string,username?:string,email?:string,password:string,otp?:string,totpSecret?:string,emailPassword?:string}} account
+ * @param {{otp?:string,totpSecret?:string,emailPassword?:string,fetchEmailOtp?:Function,onTwoFactor?:(info:object)=>Promise<string>|string,onProgress?:(info:object)=>void,request?:Function,jar?:CookieJar,proxy?:string|null,maxSteps?:number,BrowserWindow?:any,session?:any,showEmailBrowser?:boolean,emailOtpTimeoutMs?:number}} opts
  */
 export async function loginAccountGithub(account, opts = {}) {
   const login = String(account?.login || account?.username || account?.email || '').trim();
@@ -603,6 +654,30 @@ export async function loginAccountGithub(account, opts = {}) {
           kind: 'two-factor',
           url: publicUrl(page.url),
         });
+      }
+      // Optional resend: only when explicitly requested (can race with mailbox lag).
+      if (
+        opts.resendDeviceEmail &&
+        isVerifiedDeviceUrl(page.url) &&
+        (account.emailPassword || typeof opts.fetchEmailOtp === 'function') &&
+        !ctx.meta.deviceResent
+      ) {
+        const resend = [...doc.forms].find((form) => {
+          try {
+            return /verified-device\/resend/i.test(
+              new URL(form.action, page.url).pathname
+            );
+          } catch {
+            return false;
+          }
+        });
+        if (resend) {
+          opts.onProgress?.({ phase: 'github-email-resend' });
+          page = await submitForm(ctx, page, resend, {}, null);
+          current = page.url;
+          ctx.meta.deviceResent = true;
+          continue;
+        }
       }
       const code = await resolveTwoFactorCode(account, opts, page.url);
       opts.onProgress?.({ phase: 'github-two-factor' });
