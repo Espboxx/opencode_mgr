@@ -952,6 +952,22 @@ ipcMain.handle('copy-key', (_e, idOrEmail, keyId) => {
   clipboard.writeText(item.key);
   return { ok: true };
 });
+/** 返回账号下全部 API Key（含完整 sk- 值），供 GUI Keys 面板完整展示。 */
+ipcMain.handle('get-account-keys', (_e, idOrEmail) => {
+  const r = findRecord(idOrEmail);
+  if (!r) throw new Error('账号不存在');
+  const keys = Array.isArray(r.dashboard?.keys) ? r.dashboard.keys : [];
+  return {
+    email: r.email || r.login || idOrEmail,
+    keys: keys.map((k) => ({
+      id: k.id ?? null,
+      name: k.name ?? null,
+      key: typeof k.key === 'string' && k.key.length ? k.key : null,
+      keyDisplay: k.keyDisplay ?? null,
+      timeUsed: k.timeUsed ?? null,
+    })),
+  };
+});
 ipcMain.handle('add-account', async (_e, account) => {
   try {
     await addAccount(account);

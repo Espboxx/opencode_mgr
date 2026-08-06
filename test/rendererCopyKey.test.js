@@ -34,6 +34,23 @@ test('账号行一键复制默认 Key，明细行按 Key ID 精确复制', async
       calls.push(args);
       return { ok: true };
     },
+    getAccountKeys: async (email) => ({
+      email,
+      keys: [
+        {
+          id: 'key_custom',
+          name: 'Custom',
+          key: 'sk-custom-full-12345678901234567890',
+          keyDisplay: 'sk-c…tom',
+        },
+        {
+          id: 'key_default',
+          name: 'Default API Key',
+          key: 'sk-default-full-12345678901234567890',
+          keyDisplay: 'sk-d…ult',
+        },
+      ],
+    }),
     onUpdate: () => {},
     onUpdateAll: () => {},
     onStatus: () => {},
@@ -54,10 +71,19 @@ test('账号行一键复制默认 Key，明细行按 Key ID 精确复制', async
   assert.equal(rowCopy.textContent, '已复制');
 
   dom.window.document.querySelector('#tbody button[data-act="keys"]').click();
-  const detailCopies = dom.window.document.querySelectorAll(
-    '#key-panel button[data-act="copy-key"]'
-  );
+  await settle();
+  await settle();
+
+  // Keys 面板应展开在当前账号行下方（而不是页面底部 #key-panel）
+  const openRow = dom.window.document.querySelector('#tbody tr[data-open-key]');
+  assert.ok(openRow, 'Keys 面板应展开在当前账号行下方');
+  assert.ok(!dom.window.document.querySelector('#key-panel'), '底部 #key-panel 已移除');
+  const detailCopies = openRow.querySelectorAll('button[data-act="copy-key"]');
   assert.equal(detailCopies.length, 2);
+  // 明细应显示完整 key（含 sk- 前缀、无脱敏省略号）
+  const fullKeyCode = openRow.querySelector('td code');
+  assert.ok(fullKeyCode.textContent.startsWith('sk-'), '应显示完整 key 而非脱敏');
+  assert.ok(!fullKeyCode.textContent.includes('…'), '完整 key 不应含省略号');
   detailCopies[0].click();
   await settle();
   assert.deepEqual(calls[1], ['acc_1', 'key_custom']);

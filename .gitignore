@@ -9,6 +9,9 @@ research/*
 !research/chromeMint.js
 .worktrees/
 
+# Agent session continuation state
+.omo/
+
 # Local / agent probe scripts (one-off hunts). Shipped tools live as tracked files under scripts/.
 # Untracked dumps often land as scripts/_*.mjs — keep them out of git status noise.
 scripts/_tmp_*/

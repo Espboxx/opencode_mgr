@@ -2,7 +2,6 @@
 // window.api 由 src/preload.js 注入。公开记录含 id，无 password/authCookie/完整 sk- key。
 
 const tbody = document.getElementById('tbody');
-const keyPanel = document.getElementById('key-panel');
 const statusBar = document.getElementById('status-bar');
 const modeBadge = document.getElementById('login-mode-badge');
 const modeDesc = document.getElementById('login-mode-desc');
@@ -682,6 +681,7 @@ tbody.addEventListener('click', async (e) => {
     await copyAccountKey(key, b.dataset.keyId, b);
   }
   else if (act === 'keys') showKeys(key);
+  else if (act === 'close-keys') closeKeysPanel();
   else if (act === 'note') {
     const cur = (r && r.note) || '';
     const label = (r && r.email) || key;
@@ -711,48 +711,75 @@ tbody.addEventListener('click', async (e) => {
     const ok = await showConfirm(`确定删除账号？\n${label}`);
     if (!ok) return;
     records = await window.api.deleteOne(key);
-    render();
-    if (keyPanel.dataset.key === key) {
-      keyPanel.innerHTML = '';
-      delete keyPanel.dataset.key;
-    }
+    render(); // 重建表格，Keys 展开行随之移除
   }
 });
 
-function showKeys(key) {
+// 表格列数：账号/备注/状态/余额/邀请奖励/5h限额/周限额/月限额/上次刷新/操作
+const KEY_PANEL_COLS = 10;
+
+function closeKeysPanel() {
+  tbody.querySelector('tr[data-open-key]')?.remove();
+}
+
+/** 在当前账号行下方展开 Keys 面板（完整 key），再次点击或点关闭则收起。 */
+async function showKeys(key) {
+  const existing = tbody.querySelector('tr[data-open-key]');
+  if (existing) {
+    if (existing.dataset.openKey === key) {
+      existing.remove();
+      return;
+    }
+    existing.remove();
+  }
+  const accountRow = [...tbody.querySelectorAll('tr[data-key]')].find(
+    (tr) => tr.dataset.key === key
+  );
+  if (!accountRow) return;
   const r = findByKey(key);
   const email = (r && r.email) || key;
-  const keys = (r && r.dashboard && r.dashboard.keys) || [];
-  keyPanel.dataset.key = key;
-  keyPanel.innerHTML = `<div class="key-list">
-    <div class="key-list-head">
-      <h3>${esc(email)} — API Keys</h3>
-      <button type="button" id="btn-close-keys" class="ghost">关闭</button>
-    </div>
-    ${
-      keys.length
-        ? `<table><thead><tr><th>ID</th><th>名称</th><th>显示</th><th>最后使用</th><th>操作</th></tr></thead><tbody>
+  const tr = document.createElement('tr');
+  tr.className = 'key-expand-row';
+  tr.dataset.openKey = key;
+  tr.innerHTML = `<td colspan="${KEY_PANEL_COLS}">
+      <div class="key-list">
+        <div class="key-list-head">
+          <h3>${esc(email)} — API Keys</h3>
+          <button type="button" data-act="close-keys" class="ghost">关闭</button>
+        </div>
+        <p class="muted">加载中…</p>
+      </div>
+    </td>`;
+  accountRow.after(tr);
+  try {
+    if (typeof window.api.getAccountKeys !== 'function') {
+      throw new Error('当前版本不支持查看完整 Key，请重启应用');
+    }
+    const res = await window.api.getAccountKeys(key);
+    if (!tbody.contains(tr)) return; // 期间被重渲染/关闭
+    const keys = (res && res.keys) || [];
+    const body = keys.length
+      ? `<table><thead><tr><th>ID</th><th>名称</th><th>Key</th><th>最后使用</th><th>操作</th></tr></thead><tbody>
       ${keys
         .map(
           (k) =>
-            `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td><code>${esc(k.keyDisplay ?? '—')}</code></td><td>${esc(k.timeUsed ?? '—')}</td><td><button type="button" data-act="copy-key" data-key="${esc(key)}" data-key-id="${esc(k.id ?? '')}" ${k.id ? '' : 'disabled'}>复制</button></td></tr>`
+            `<tr><td>${esc(k.id ?? '—')}</td><td>${esc(k.name ?? '—')}</td><td><code>${esc(k.key || k.keyDisplay || '—')}</code></td><td>${esc(k.timeUsed ?? '—')}</td><td><button type="button" data-act="copy-key" data-key="${esc(key)}" data-key-id="${esc(k.id ?? '')}" ${k.key ? '' : 'disabled'}>复制</button></td></tr>`
         )
         .join('')}
-    </tbody></table>`
-        : '<p class="muted">无 key</p>'
+      </tbody></table>`
+      : '<p class="muted">无 key，请先刷新账号</p>';
+    tr.querySelector('.key-list').insertAdjacentHTML('beforeend', body);
+  } catch (err) {
+    if (tbody.contains(tr)) {
+      tr
+        .querySelector('.key-list')
+        .insertAdjacentHTML(
+          'beforeend',
+          `<p class="muted">${esc(err.message || String(err))}</p>`
+        );
     }
-  </div>`;
-  document.getElementById('btn-close-keys')?.addEventListener('click', () => {
-    keyPanel.innerHTML = '';
-    delete keyPanel.dataset.key;
-  });
+  }
 }
-
-keyPanel.addEventListener('click', async (e) => {
-  const button = e.target.closest('button[data-act="copy-key"]');
-  if (!button || button.disabled) return;
-  await copyAccountKey(button.dataset.key, button.dataset.keyId, button);
-});
 
 (async () => {
   try {

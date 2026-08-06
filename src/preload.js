@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('api', {
   openAccountBrowser: (email) =>
     ipcRenderer.invoke('open-account-browser', email),
   copyKey: (email, keyId) => ipcRenderer.invoke('copy-key', email, keyId),
+  /** 返回账号下全部 API Key（含完整 sk- 值），供 Keys 面板完整展示。 */
+  getAccountKeys: (email) => ipcRenderer.invoke('get-account-keys', email),
   /**
    * @param {{provider?:'google'|'github',email?:string,login?:string,password:string,totpSecret?:string,otp?:string,note?:string}} account
    */
