@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "type": "module",
   "main": "src/main.js",
+  "description": "OpenCode 账号额度管理器（Electron GUI）",
+  "author": "opencodego_mgr",
   "scripts": {
     "test": "node --test test/**/*.test.js",
     "start": "electron .",
+    "dist": "electron-builder --win",
     "login:github": "node scripts/login-github.mjs",
     "probe:github": "node scripts/login-github.mjs --probe",
     "login:purecalc": "node scripts/login-purecalc.mjs",
@@ -17,7 +20,8 @@
     "login:purecalc-hunt": "node scripts/_tl_then_full_login.mjs"
   },
   "devDependencies": {
-    "electron": "^30.0.0"
+    "electron": "^30.0.0",
+    "electron-builder": "^26.15.3"
   },
   "dependencies": {
     "bgutils-js": "^3.2.0",
@@ -26,5 +30,38 @@
     "jsdom": "26.1.0",
     "node-web-audio-api": "^2.0.0",
     "undici": "6.21.3"
+  },
+  "build": {
+    "appId": "com.opencodego.mgr",
+    "productName": "OpenCodeGO 管理器",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "renderer/**/*",
+      "accounts.json",
+      "测试账号.txt",
+      "package.json"
+    ],
+    "asar": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OpenCodeGO 管理器",
+      "artifactName": "OpenCodeGO-管理器-Setup-${version}.exe"
+    }
   }
 }
